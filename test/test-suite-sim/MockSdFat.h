@@ -83,10 +83,15 @@ class MockSdFat {
       char* renameNewCaptor = nullptr;
       char* readIdxFilenameCaptor = nullptr;
       char* writeIdxFilenameCaptor = nullptr;
+      // nullptr reads as a file that doesn't exist
+      char* onReadTextData = nullptr;
+      char* readTextFilenameCaptor = nullptr;
+      char* writeTextFilenameCaptor = nullptr;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
       StringStream writeIdxDataCaptor;
+      StringStream writeTextDataCaptor;
 
       ~TestState() {
         if (mkdirCaptor) free(mkdirCaptor);
@@ -100,6 +105,9 @@ class MockSdFat {
         if (renameNewCaptor) free(renameNewCaptor);
         if (readIdxFilenameCaptor) free(readIdxFilenameCaptor);
         if (writeIdxFilenameCaptor) free(writeIdxFilenameCaptor);
+        if (onReadTextData) free(onReadTextData);
+        if (readTextFilenameCaptor) free(readTextFilenameCaptor);
+        if (writeTextFilenameCaptor) free(writeTextFilenameCaptor);
         mkdirCaptor = nullptr;
         onLoadData = nullptr;
         onReadIdxData = nullptr;
@@ -111,6 +119,9 @@ class MockSdFat {
         renameNewCaptor = nullptr;
         readIdxFilenameCaptor = nullptr;
         writeIdxFilenameCaptor = nullptr;
+        onReadTextData = nullptr;
+        readTextFilenameCaptor = nullptr;
+        writeTextFilenameCaptor = nullptr;
       };
     };
 
@@ -201,6 +212,22 @@ class MockSdFat {
       if (ts->readIdxFilenameCaptor) free(ts->readIdxFilenameCaptor);
       ts->readIdxFilenameCaptor = strdup(filename);
       return new MockIndexFile(ts->onReadIdxData, &ts->idxBytesRead);
+    };
+
+    // nullptr when onReadTextData is, as for a file that doesn't exist.
+    // The caller deletes it.
+    Stream* readTextFileStream(const char* filename, void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      if (ts->readTextFilenameCaptor) free(ts->readTextFilenameCaptor);
+      ts->readTextFilenameCaptor = strdup(filename);
+      return ts->onReadTextData ? new StringStream(ts->onReadTextData) : nullptr;
+    };
+
+    Stream* writeTextFileStream(const char* filename, void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      if (ts->writeTextFilenameCaptor) free(ts->writeTextFilenameCaptor);
+      ts->writeTextFilenameCaptor = strdup(filename);
+      return &(ts->writeTextDataCaptor);
     };
 
     Stream* writeIndexFileStream(const char* filename, void* testState) {

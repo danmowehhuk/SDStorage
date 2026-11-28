@@ -396,6 +396,52 @@ void testSaveFile_noTxn(TestInvocation* t) {
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
+void testSimpleRead(TestInvocation* t) {
+  t->setName(F("Simple storage reads a whole file under the root"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD1234"));
+  char buffer[9];
+  t->verify(sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+        F("Read failed"));
+  t->verifyEqual(buffer, F("ABCD1234"), F("Unexpected text read"));
+  t->verifyEqual(ts.readTextFilenameCaptor, F("/TESTROOT/lastused.txt"), F("Unexpected file read"));
+}
+
+void testSimpleRead_missingFile(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a missing file"));
+  MockSdFat::TestState ts;
+  char buffer[9];
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a missing file should fail"));
+}
+
+void testSimpleRead_doesntFit(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a file too long for the buffer"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD12345"));
+  char buffer[9];
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a file too long should fail"));
+}
+
+void testSimpleRead_invalidName(TestInvocation* t) {
+  t->setName(F("Simple storage rejects an invalid FAT16 name"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD1234"));
+  char buffer[9];
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("toolongname.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of an invalid name should fail"));
+  t->verify(ts.readTextFilenameCaptor == nullptr, F("Nothing should have been read"));
+}
+
+void testSimpleWrite(TestInvocation* t) {
+  t->setName(F("Simple storage writes text to a file under the root"));
+  MockSdFat::TestState ts;
+  t->verify(sdStorage->getSimpleSDStorage()->write("lastused.txt", "ABCD1234", &ts), F("Write failed"));
+  t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/lastused.txt"), F("Unexpected file written"));
+}
+
 void testIdxFilename(TestInvocation* t) {
   t->setName(F("Index filename"));
   char idxFilename[64];
@@ -1602,6 +1648,11 @@ void setup() {
     testLoadFile,
     testLoadFile_withTxn_readsStagedEdit,
     testSaveFile_noTxn,
+    testSimpleRead,
+    testSimpleRead_missingFile,
+    testSimpleRead_doesntFit,
+    testSimpleRead_invalidName,
+    testSimpleWrite,
     testIdxFilename,
     testIdxFilename_rejectsInvalidFAT16Name,
     testSequenceFilename,

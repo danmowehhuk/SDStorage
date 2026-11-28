@@ -21,6 +21,7 @@
 #include "sdstorage/FileHelper.h"
 #include "sdstorage/IndexManager.h"
 #include "sdstorage/SequenceManager.h"
+#include "sdstorage/SimpleSDStorage.h"
 #include "sdstorage/Transaction.h"
 #include "sdstorage/TransactionManager.h"
 #include "sdstorage/StorageProvider.h"
@@ -51,7 +52,8 @@ class SDStorage {
      * and rolling back any others.
      */
     SDStorage(uint8_t sdCsPin, const char* rootDir, bool isRootDirPmem = false, void (*errFunction)() = nullptr):
-          _errFunction(errFunction), _fileHelper(rootDir, isRootDirPmem), _storageProvider(sdCsPin) {
+          _errFunction(errFunction), _fileHelper(rootDir, isRootDirPmem), _storageProvider(sdCsPin),
+          _simpleStorage(&_fileHelper, &_storageProvider) {
         _txnManager = new TransactionManager(&_fileHelper, &_storageProvider, _errFunction);
         _idxManager = new IndexManager(&_fileHelper, &_storageProvider, _txnManager);
         _seqManager = new SequenceManager(&_fileHelper, &_storageProvider, _txnManager, _errFunction);
@@ -112,6 +114,12 @@ class SDStorage {
     bool erase(void* testState, const char* filename, bool isFilenamePmem = false, Transaction* txn = nullptr);
     bool erase(void* testState, const FlashStr* filename, Transaction* txn = nullptr);
     bool erase_P(void* testState, const char* filename, Transaction* txn = nullptr);
+
+    /*
+     * Returns the API for small text files that need no transactions, such
+     * as a setting with a default to fall back on (see SimpleSDStorage).
+     */
+    SimpleSDStorage* getSimpleSDStorage() { return &_simpleStorage; };
 
     /*
      * INDEX OPERATIONS
@@ -312,6 +320,7 @@ class SDStorage {
     void (*_errFunction)() = nullptr;
     FileHelper _fileHelper;
     StorageProvider _storageProvider;
+    SimpleSDStorage _simpleStorage;
     TransactionManager* _txnManager = nullptr;
     IndexManager* _idxManager = nullptr;
     SequenceManager* _seqManager = nullptr;

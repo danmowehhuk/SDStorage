@@ -1,0 +1,31 @@
+#include "SimpleSDStorage.h"
+
+bool SimpleSDStorage::read(const char* filename, char* buffer, size_t bufferSize, void* testState) {
+  return read(FileHelper::Filename(filename), buffer, bufferSize, testState);
+}
+
+bool SimpleSDStorage::read(const FlashStr* filename, char* buffer, size_t bufferSize, void* testState) {
+  return read(FileHelper::Filename(filename), buffer, bufferSize, testState);
+}
+
+bool SimpleSDStorage::write(const char* filename, const char* text, void* testState) {
+  return write(FileHelper::Filename(filename), text, testState);
+}
+
+bool SimpleSDStorage::write(const FlashStr* filename, const char* text, void* testState) {
+  return write(FileHelper::Filename(filename), text, testState);
+}
+
+bool SimpleSDStorage::read(FileHelper::Filename filename, char* buffer, size_t bufferSize, void* testState) {
+  char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
+  return buffer && bufferSize > 0
+    && _fileHelper->canonicalFilename(filename, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)
+    && _storageProvider->_readText(resolvedFilename, buffer, bufferSize, testState);
+}
+
+bool SimpleSDStorage::write(FileHelper::Filename filename, const char* text, void* testState) {
+  char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
+  return text
+    && _fileHelper->canonicalFilename(filename, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)
+    && _storageProvider->_writeText(resolvedFilename, text, testState);
+}

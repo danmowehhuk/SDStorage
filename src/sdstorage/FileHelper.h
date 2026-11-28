@@ -80,6 +80,7 @@ class FileHelper {
     friend class SDStorage;
     friend class SDStorageTestHelper;
     friend class SequenceManager;
+    friend class SimpleSDStorage;
     friend class Transaction;
     friend class TransactionManager;
 

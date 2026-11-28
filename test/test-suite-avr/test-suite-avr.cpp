@@ -95,6 +95,30 @@ void testSaveLoadErase(TestInvocation* t) {
   t->verify(!sdStorage.exists(F("file1.dat")), F("file1.dat not erased"));
 }
 
+void testSimpleStorage(TestInvocation* t) {
+  t->setName(F("Simple storage writes, overwrites and reads a file"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
+  sdStorage.erase(F("simple.txt"));
+  char buffer[16];
+
+  t->verify(!simple->read(F("simple.txt"), buffer, sizeof(buffer)), F("Read of a missing file should fail"));
+  t->verify(simple->write(F("simple.txt"), "ABCD1234"), F("Write failed"));
+  t->verify(simple->read(F("simple.txt"), buffer, sizeof(buffer)), F("Read failed"));
+  if (!t->passed()) return;
+  t->verifyEqual(buffer, F("ABCD1234"));
+  // A shorter text replaces the old one rather than writing over its start.
+  t->verify(simple->write(F("simple.txt"), "XY"), F("Overwrite failed"));
+  t->verify(simple->read(F("simple.txt"), buffer, sizeof(buffer)), F("Read after overwrite failed"));
+  if (!t->passed()) return;
+  t->verifyEqual(buffer, F("XY"));
+  t->verify(!simple->read(F("simple.txt"), buffer, 2), F("Read into a buffer too small should fail"));
+
+  // cleanup
+  t->verify(sdStorage.erase(F("simple.txt")), F("Erase failed"));
+}
+
 void testPurge(TestInvocation* t) {
   t->setName(F("purge() empties the root and keeps working dirs"));
   t->verify(beginSuccess, F("SKIPPED"));
@@ -603,6 +627,7 @@ int main() {
     testExists_absentFile,
     testMkdir,
     testSaveLoadErase,
+    testSimpleStorage,
     testPurge,
     testIndexUpsertLookupRemove,
     testIdxRename_toLastKey,

@@ -320,4 +320,19 @@ In this example, we start a transaction, then call save and idxUpsert including 
 > an implicit transaction. If the file or index was NOT part of your explicit transaction, then the write
 > operation will happen immediately, not as part of your transaction.
 
+## Simple Files Without Transactions
 
+For small text files that don't need transactions, such as a setting with a default to fall back on, `getSimpleSDStorage()` returns a `SimpleSDStorage` that reads and writes whole files under the root directory:
+
+```cpp
+SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
+
+simple->write(F("last.txt"), "ABCD1234");  // replaces the file's contents
+
+char buffer[16];
+if (!simple->read(F("last.txt"), buffer, sizeof(buffer))) {
+    // the file is missing, couldn't be read, or doesn't fit in buffer
+}
+```
+
+`write(...)` replaces the file in place, outside any transaction, so losing power part way through can leave it cut short or empty. Use it only for data you can afford to lose, and not on files that `SDStorage`'s other operations write.
