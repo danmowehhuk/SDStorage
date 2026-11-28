@@ -118,6 +118,8 @@ void testSimpleStorage(TestInvocation* t) {
   if (!t->passed()) return;
   t->verifyEqual(buffer, F("XY"));
   t->verify(!simple->read(F("simple.txt"), buffer, 2), F("Read into a buffer too small should fail"));
+  t->verifyEqual(buffer, F(""), F("A failed read should leave the buffer empty"));
+  t->verify(!simple->read(F("~WORK"), buffer, sizeof(buffer)), F("Read of a directory should fail"));
 
   // cleanup
   t->verify(sdStorage.erase(F("simple.txt")), F("Erase failed"));

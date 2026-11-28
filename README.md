@@ -327,11 +327,12 @@ For small text files that don't need transactions, such as a setting with a defa
 ```cpp
 SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
 
-simple->write(F("last.txt"), "ABCD1234");  // replaces the file's contents
+simple->write(F("setting.txt"), "dark");  // replaces the file's contents
 
 char buffer[16];
-if (!simple->read(F("last.txt"), buffer, sizeof(buffer))) {
-    // the file is missing, couldn't be read, or doesn't fit in buffer
+if (!simple->read(F("setting.txt"), buffer, sizeof(buffer))) {
+    // the file is missing, couldn't be read, or doesn't fit in buffer,
+    // and buffer is left empty
 }
 ```
 

@@ -29,11 +29,12 @@ class SimpleSDStorage {
     // Params:
     //   filename   - the file's name; the root directory is prepended if
     //                necessary
-    //   buffer     - gets the file's text, null-terminated
+    //   buffer     - gets the file's text, null-terminated; empty if the
+    //                read fails
     //   bufferSize - buffer's size, including room for the terminator
     //   testState  - the mock's state, in the test build
     // Returns true if the file was read, false if it doesn't exist, can't
-    // be read, or doesn't fit in buffer.
+    // be read, is a directory, or doesn't fit in buffer.
     bool read(const char* filename, char* buffer, size_t bufferSize, void* testState = nullptr);
     bool read(const FlashStr* filename, char* buffer, size_t bufferSize, void* testState = nullptr);
 

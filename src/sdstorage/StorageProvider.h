@@ -75,11 +75,12 @@ class StorageProvider {
     // Reads a whole file as text.
     // Params:
     //   filename   - the file's absolute name
-    //   buffer     - gets the file's text, null-terminated
+    //   buffer     - gets the file's text, null-terminated; empty if the
+    //                read fails
     //   bufferSize - buffer's size, at least 1
     //   testState  - the mock's state, in the test build
     // Returns true if the file was read, false if it couldn't be opened or
-    // doesn't fit in buffer.
+    // read, is a directory, or doesn't fit in buffer.
     bool _readText(const char* filename, char* buffer, size_t bufferSize, void* testState = nullptr);
 
     // Replaces a file's contents with text, creating the file if needed.
@@ -89,6 +90,7 @@ class StorageProvider {
     //   testState - the mock's state, in the test build
     // Returns true if the text was written, false otherwise.
     bool _writeText(const char* filename, const char* text, void* testState = nullptr);
+
     // Rewrites indexFilename into tmpFilename through filter, dropping repeated
     // keys. False if it couldn't, or if filter stopped it: tmpFilename is then
     // incomplete and must not be used.

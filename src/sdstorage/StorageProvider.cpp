@@ -259,10 +259,14 @@ bool StorageProvider::_readText(const char* filename, char* buffer, size_t buffe
   src = _sd.readTextFileStream(filename, testState);
 #elif defined(NO_ARDUINO)
   File file;
-  if (file.open(filename, FA_READ)) src = &file;
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
+    src = &file;
+  }
 #else
   File file = _sd.open(filename, O_RDONLY);
-  if (file) src = &file;
+  if (file && !file.isDir()) {
+    src = &file;
+  }
 #endif
   bool fits = src != nullptr;
   size_t length = 0;
@@ -274,13 +278,15 @@ bool StorageProvider::_readText(const char* filename, char* buffer, size_t buffe
       fits = false;
     }
   }
-  if (fits) buffer[length] = '\0';
+  // read() returns -1 for an error as well as at the end.
+  bool complete = fits && src->available() == 0;
+  buffer[complete ? length : 0] = '\0';
 #if defined(__SDSTORAGE_TEST)
   delete static_cast<StringStream*>(src);
 #else
   file.close();
 #endif
-  return fits;
+  return complete;
 }
 
 bool StorageProvider::_writeText(const char* filename, const char* text, void* testState) {
@@ -290,18 +296,24 @@ bool StorageProvider::_writeText(const char* filename, const char* text, void* t
   dest = _sd.writeTextFileStream(filename, testState);
 #elif defined(NO_ARDUINO)
   File file;
-  if (file.open(filename, FA_CREATE_ALWAYS | FA_WRITE)) dest = &file;
+  if (file.open(filename, FA_CREATE_ALWAYS | FA_WRITE)) {
+    dest = &file;
+  }
 #else
   // FILE_WRITE appends, so truncate to replace the contents.
   File file = _sd.open(filename, O_WRONLY | O_CREAT | O_TRUNC);
-  if (file) dest = &file;
+  if (file) {
+    dest = &file;
+  }
 #endif
   bool written = dest != nullptr;
   for (const char* p = text; written && *p; p++) {
     written = dest->write((uint8_t)*p) == 1;
   }
 #if (!defined(__SDSTORAGE_TEST))
-  file.close();
+  // A small file's data reaches the card only when it's closed.
+  bool closed = file.close();
+  written = written && closed;
 #endif
   return written;
 }

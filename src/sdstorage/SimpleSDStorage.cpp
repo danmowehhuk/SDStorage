@@ -18,9 +18,14 @@ bool SimpleSDStorage::write(const FlashStr* filename, const char* text, void* te
 
 bool SimpleSDStorage::read(FileHelper::Filename filename, char* buffer, size_t bufferSize, void* testState) {
   char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
-  return buffer && bufferSize > 0
+  bool valid = buffer && bufferSize > 0;
+  bool loaded = valid
     && _fileHelper->canonicalFilename(filename, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)
     && _storageProvider->_readText(resolvedFilename, buffer, bufferSize, testState);
+  if (valid && !loaded) {
+    buffer[0] = '\0';
+  }
+  return loaded;
 }
 
 bool SimpleSDStorage::write(FileHelper::Filename filename, const char* text, void* testState) {

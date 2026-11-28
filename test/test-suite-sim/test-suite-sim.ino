@@ -401,18 +401,19 @@ void testSimpleRead(TestInvocation* t) {
   MockSdFat::TestState ts;
   ts.onReadTextData = strdup(F("ABCD1234"));
   char buffer[9];
-  t->verify(sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+  t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read failed"));
   t->verifyEqual(buffer, F("ABCD1234"), F("Unexpected text read"));
-  t->verifyEqual(ts.readTextFilenameCaptor, F("/TESTROOT/lastused.txt"), F("Unexpected file read"));
+  t->verifyEqual(ts.readTextFilenameCaptor, F("/TESTROOT/simple.txt"), F("Unexpected file read"));
 }
 
 void testSimpleRead_missingFile(TestInvocation* t) {
   t->setName(F("Simple storage fails to read a missing file"));
   MockSdFat::TestState ts;
-  char buffer[9];
-  t->verify(!sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+  char buffer[9] = "stale";
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read of a missing file should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
 }
 
 void testSimpleRead_doesntFit(TestInvocation* t) {
@@ -420,26 +421,46 @@ void testSimpleRead_doesntFit(TestInvocation* t) {
   MockSdFat::TestState ts;
   ts.onReadTextData = strdup(F("ABCD12345"));
   char buffer[9];
-  t->verify(!sdStorage->getSimpleSDStorage()->read(F("lastused.txt"), buffer, sizeof(buffer), &ts),
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read of a file too long should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+}
+
+void testSimpleRead_emptyFile(TestInvocation* t) {
+  t->setName(F("Simple storage reads an empty file as empty text"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F(""));
+  char buffer[9] = "stale";
+  t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read failed"));
+  t->verifyEqual(buffer, F(""), F("Unexpected text read"));
 }
 
 void testSimpleRead_invalidName(TestInvocation* t) {
   t->setName(F("Simple storage rejects an invalid FAT16 name"));
   MockSdFat::TestState ts;
   ts.onReadTextData = strdup(F("ABCD1234"));
-  char buffer[9];
+  char buffer[9] = "stale";
   t->verify(!sdStorage->getSimpleSDStorage()->read(F("toolongname.txt"), buffer, sizeof(buffer), &ts),
         F("Read of an invalid name should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
   t->verify(ts.readTextFilenameCaptor == nullptr, F("Nothing should have been read"));
 }
 
 void testSimpleWrite(TestInvocation* t) {
   t->setName(F("Simple storage writes text to a file under the root"));
   MockSdFat::TestState ts;
-  t->verify(sdStorage->getSimpleSDStorage()->write("lastused.txt", "ABCD1234", &ts), F("Write failed"));
+  t->verify(sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write failed"));
   t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
-  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/lastused.txt"), F("Unexpected file written"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/simple.txt"), F("Unexpected file written"));
+}
+
+void testSimpleWrite_invalidName(TestInvocation* t) {
+  t->setName(F("Simple storage won't write to an invalid FAT16 name"));
+  MockSdFat::TestState ts;
+  t->verify(!sdStorage->getSimpleSDStorage()->write(F("toolongname.txt"), "ABCD1234", &ts),
+        F("Write to an invalid name should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
 }
 
 void testIdxFilename(TestInvocation* t) {
@@ -1651,8 +1672,10 @@ void setup() {
     testSimpleRead,
     testSimpleRead_missingFile,
     testSimpleRead_doesntFit,
+    testSimpleRead_emptyFile,
     testSimpleRead_invalidName,
     testSimpleWrite,
+    testSimpleWrite_invalidName,
     testIdxFilename,
     testIdxFilename_rejectsInvalidFAT16Name,
     testSequenceFilename,
