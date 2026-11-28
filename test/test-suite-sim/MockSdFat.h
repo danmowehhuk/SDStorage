@@ -72,6 +72,7 @@ class MockSdFat {
       bool onRemoveReturn = false;
       bool onRemoveTreeReturn = false;
       bool onRenameReturn = false;
+      uint8_t mkdirCallCount = 0;
       char* mkdirCaptor = nullptr;
       char* onLoadData = nullptr;
       char* onReadIdxData = nullptr;
@@ -129,7 +130,9 @@ class MockSdFat {
 
     bool mkdir(const char* filename, void* testState) {
       TestState* ts = static_cast<TestState*>(testState);
+      if (ts->mkdirCaptor) free(ts->mkdirCaptor);
       ts->mkdirCaptor = strdup(filename);
+      ts->mkdirCallCount++;
       return true;
     };
 

@@ -121,6 +121,32 @@ void testSimpleStorage(TestInvocation* t) {
   t->verify(sdStorage.erase(F("simple.txt")), F("Erase failed"));
 }
 
+void testSimpleStorage_makesDirs(TestInvocation* t) {
+  t->setName(F("Simple storage makes the directories a write needs"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
+  sdStorage.erase(F("dir1/dir2/simple.txt"));
+  sdStorage.erase(F("dir1/dir2"));
+  sdStorage.erase(F("dir1"));
+  char buffer[16];
+
+  t->verify(!sdStorage.exists(F("dir1")), F("dir1 already exists"));
+  t->verify(simple->write(F("dir1/dir2/simple.txt"), "ABCD1234"), F("Write failed"));
+  t->verify(simple->read(F("dir1/dir2/simple.txt"), buffer, sizeof(buffer)), F("Read failed"));
+  if (!t->passed()) return;
+  t->verifyEqual(buffer, F("ABCD1234"));
+  t->verify(simple->write(F("dir1/dir2/simple.txt"), "XY"), F("Write to existing directories failed"));
+  t->verify(simple->read(F("dir1/dir2/simple.txt"), buffer, sizeof(buffer)), F("Read after overwrite failed"));
+  if (!t->passed()) return;
+  t->verifyEqual(buffer, F("XY"));
+
+  // cleanup
+  t->verify(sdStorage.erase(F("dir1/dir2/simple.txt")), F("Erase failed"));
+  t->verify(sdStorage.erase(F("dir1/dir2")), F("erase (rmdir) of dir2 failed"));
+  t->verify(sdStorage.erase(F("dir1")), F("erase (rmdir) of dir1 failed"));
+}
+
 void testPurge(TestInvocation* t) {
   t->setName(F("purge() empties the root and keeps working dirs"));
   t->verify(beginSuccess, F("SKIPPED"));
@@ -630,6 +656,7 @@ int main() {
     testMkdir,
     testSaveLoadErase,
     testSimpleStorage,
+    testSimpleStorage_makesDirs,
     testPurge,
     testIndexUpsertLookupRemove,
     testIdxRename_toLastKey,

@@ -328,6 +328,7 @@ For small text files that don't need transactions, such as a setting with a defa
 SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
 
 simple->write(F("setting.txt"), "dark");  // replaces the file's contents
+simple->write(F("ui/theme.txt"), "dark"); // creates the ui directory if it's missing
 
 char buffer[16];
 if (!simple->read(F("setting.txt"), buffer, sizeof(buffer))) {
@@ -336,4 +337,4 @@ if (!simple->read(F("setting.txt"), buffer, sizeof(buffer))) {
 }
 ```
 
-`write(...)` replaces the file in place, outside any transaction, so losing power part way through can leave it cut short or empty. Use it only for data you can afford to lose, and not on files that `SDStorage`'s other operations write.
+`write(...)` creates any directories in the file's name that don't exist yet; each must be a valid FAT16 name. It replaces the file in place, outside any transaction, so losing power part way through can leave it cut short or empty. Use it only for data you can afford to lose, and not on files that `SDStorage`'s other operations write.
