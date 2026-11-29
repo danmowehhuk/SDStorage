@@ -69,10 +69,10 @@ bool FileHelper::canonicalFilename(Filename filename, char* buffer, size_t buffe
     // Otherwise construct new filename
     if (filenameRAM[0] == '/') {
       static const char fmt[] PROGMEM = "%s%s";
-      snprintf_P(buffer, bufferSize, fmt, _rootDir, filenameRAM);
+      n = snprintf_P(buffer, bufferSize, fmt, _rootDir, filenameRAM);
     } else {
       static const char fmt[] PROGMEM = "%s/%s";
-      snprintf_P(buffer, bufferSize, fmt, _rootDir, filenameRAM);
+      n = snprintf_P(buffer, bufferSize, fmt, _rootDir, filenameRAM);
     }
   }
   bool success = true;

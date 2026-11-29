@@ -252,6 +252,72 @@ bool StorageProvider::_writeIndexLine(const char* indexFilename, const char* lin
   return true;
 }
 
+bool StorageProvider::_readText(const char* filename, char* buffer, size_t bufferSize, void* testState) {
+  (void)testState;  // used by the test build's mock
+  Stream* src = nullptr;
+#if defined(__SDSTORAGE_TEST)
+  src = _sd.readTextFileStream(filename, testState);
+#elif defined(NO_ARDUINO)
+  File file;
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
+    src = &file;
+  }
+#else
+  File file = _sd.open(filename, O_RDONLY);
+  if (file && !file.isDir()) {
+    src = &file;
+  }
+#endif
+  bool fits = src != nullptr;
+  size_t length = 0;
+  int c;
+  while (fits && (c = src->read()) >= 0) {
+    if (length + 1 < bufferSize) {
+      buffer[length++] = (char)c;
+    } else {
+      fits = false;
+    }
+  }
+  // read() returns -1 for an error as well as at the end.
+  bool complete = fits && src->available() == 0;
+  buffer[complete ? length : 0] = '\0';
+#if defined(__SDSTORAGE_TEST)
+  delete static_cast<StringStream*>(src);
+#else
+  file.close();
+#endif
+  return complete;
+}
+
+bool StorageProvider::_writeText(const char* filename, const char* text, void* testState) {
+  (void)testState;  // used by the test build's mock
+  Stream* dest = nullptr;
+#if defined(__SDSTORAGE_TEST)
+  dest = _sd.writeTextFileStream(filename, testState);
+#elif defined(NO_ARDUINO)
+  File file;
+  if (file.open(filename, FA_CREATE_ALWAYS | FA_WRITE)) {
+    dest = &file;
+  }
+#else
+  // FILE_WRITE appends, so truncate to replace the contents.
+  File file = _sd.open(filename, O_WRONLY | O_CREAT | O_TRUNC);
+  if (file) {
+    dest = &file;
+  }
+#endif
+  bool written = dest != nullptr;
+  for (const char* p = text; written && *p; p++) {
+    written = dest->write((uint8_t)*p) == 1;
+  }
+#if (!defined(__SDSTORAGE_TEST))
+  // A small file's data reaches the card only when it's closed.
+  bool closed = file.close();
+  written = written && closed;
+#endif
+  return written;
+}
+
 bool StorageProvider::_updateIndex(
       const char* indexFilename, const char* tmpFilename,
       StreamableManager::FilterFunction filter, void* statePtr, void* testState) {

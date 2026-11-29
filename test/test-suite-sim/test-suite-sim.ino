@@ -82,6 +82,18 @@ void testCanonicalFilename(TestInvocation* t) {
   t->verifyEqual(resolvedName, F("/TESTROOT/foo"), F("Ignore already under rootDir"));
 }
 
+void testCanonicalFilename_rejectsTooLong(TestInvocation* t) {
+  t->setName(F("canonicalFilename rejects a name too long once the root is added"));
+  char resolvedName[64];
+  // 59 characters, 69 with "/TESTROOT/"; cut to 63, it ends in a valid name.
+  t->verify(!helper.canonicalFilename(sdStorage,
+        helper.toFilename(F("dir1/dir2/dir3/dir4/dir5/dir6/dir7/dir8/dir9/dir10/abcdefgh")), resolvedName, 64),
+        F("canonicalFilename should have rejected a name that doesn't fit"));
+  t->verify(!helper.canonicalFilename(sdStorage,
+        helper.toFilename(F("/dir1/dir2/dir3/dir4/dir5/dir6/dir7/dir8/dir9/dir10/abcdefg")), resolvedName, 64),
+        F("canonicalFilename should have rejected a name with a leading slash that doesn't fit"));
+}
+
 void testCanonicalFilename_rejectsInvalidFAT16Name(TestInvocation* t) {
   t->setName(F("Filename resolution - rejects invalid FAT16 name early"));
   char resolvedName[64];
@@ -394,6 +406,107 @@ void testSaveFile_noTxn(TestInvocation* t) {
   t->verify(sdStorage->save(&ts, F("writeMe.dat"), &dto), F("Save failed"));
   t->verifyEqual(ts.writeDataCaptor.get(), F("def=ghi\n"), F("Unexpected data written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
+}
+
+void testSimpleRead(TestInvocation* t) {
+  t->setName(F("Simple storage reads a whole file under the root"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD1234"));
+  char buffer[9];
+  t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read failed"));
+  t->verifyEqual(buffer, F("ABCD1234"), F("Unexpected text read"));
+  t->verifyEqual(ts.readTextFilenameCaptor, F("/TESTROOT/simple.txt"), F("Unexpected file read"));
+}
+
+void testSimpleRead_missingFile(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a missing file"));
+  MockSdFat::TestState ts;
+  char buffer[9] = "stale";
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a missing file should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+}
+
+void testSimpleRead_doesntFit(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a file too long for the buffer"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD12345"));
+  char buffer[9];
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a file too long should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+}
+
+void testSimpleRead_emptyFile(TestInvocation* t) {
+  t->setName(F("Simple storage reads an empty file as empty text"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F(""));
+  char buffer[9] = "stale";
+  t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read failed"));
+  t->verifyEqual(buffer, F(""), F("Unexpected text read"));
+}
+
+void testSimpleRead_invalidName(TestInvocation* t) {
+  t->setName(F("Simple storage rejects an invalid FAT16 name"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = strdup(F("ABCD1234"));
+  char buffer[9] = "stale";
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("toolongname.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of an invalid name should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+  t->verify(ts.readTextFilenameCaptor == nullptr, F("Nothing should have been read"));
+}
+
+void testSimpleWrite(TestInvocation* t) {
+  t->setName(F("Simple storage writes text to a file under the root"));
+  MockSdFat::TestState ts;
+  t->verify(sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write failed"));
+  t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/simple.txt"), F("Unexpected file written"));
+}
+
+void testSimpleWrite_invalidName(TestInvocation* t) {
+  t->setName(F("Simple storage won't write to an invalid FAT16 name"));
+  MockSdFat::TestState ts;
+  t->verify(!sdStorage->getSimpleSDStorage()->write(F("toolongname.txt"), "ABCD1234", &ts),
+        F("Write to an invalid name should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
+}
+
+void testSimpleWrite_makesDirs(TestInvocation* t) {
+  t->setName(F("Simple storage makes the directories a write needs"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = false;
+  t->verify(sdStorage->getSimpleSDStorage()->write(F("dir1/dir2/simple.txt"), "ABCD1234", &ts),
+        F("Write failed"));
+  t->verify(ts.mkdirCallCount == 2, F("Both directories should have been made"));
+  t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/dir1/dir2"), F("Unexpected directory made last"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/dir1/dir2/simple.txt"), F("Unexpected file written"));
+}
+
+void testSimpleWrite_existingDirs(TestInvocation* t) {
+  t->setName(F("Simple storage doesn't remake directories that exist"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  t->verify(sdStorage->getSimpleSDStorage()->write(F("/TESTROOT/dir1/simple.txt"), "ABCD1234", &ts),
+        F("Write failed"));
+  t->verify(ts.mkdirCallCount == 0, F("No directory should have been made"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/dir1/simple.txt"), F("Unexpected file written"));
+}
+
+void testSimpleWrite_invalidDirName(TestInvocation* t) {
+  t->setName(F("Simple storage won't make a directory with an invalid FAT16 name"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = false;
+  t->verify(!sdStorage->getSimpleSDStorage()->write(F("dir1/toolongdir/simple.txt"), "ABCD1234", &ts),
+        F("Write under an invalid directory name should fail"));
+  t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/dir1"), F("Only the valid directory should have been made"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
 }
 
 void testIdxFilename(TestInvocation* t) {
@@ -1580,6 +1693,7 @@ void setup() {
     testPurge_removeFails,
     testConstructor,
     testCanonicalFilename,
+    testCanonicalFilename_rejectsTooLong,
     testCanonicalFilename_rejectsInvalidFAT16Name,
     testMakeDir,
     testFileExists,
@@ -1602,6 +1716,16 @@ void setup() {
     testLoadFile,
     testLoadFile_withTxn_readsStagedEdit,
     testSaveFile_noTxn,
+    testSimpleRead,
+    testSimpleRead_missingFile,
+    testSimpleRead_doesntFit,
+    testSimpleRead_emptyFile,
+    testSimpleRead_invalidName,
+    testSimpleWrite,
+    testSimpleWrite_invalidName,
+    testSimpleWrite_makesDirs,
+    testSimpleWrite_existingDirs,
+    testSimpleWrite_invalidDirName,
     testIdxFilename,
     testIdxFilename_rejectsInvalidFAT16Name,
     testSequenceFilename,

@@ -26,10 +26,14 @@ bool File::open(const char* path, BYTE mode) {
   return _open;
 }
 
-void File::close() {
-  if (_open && !_isDir) f_close(&_fil);
+bool File::close() {
+  bool closed = true;
+  if (_open && !_isDir) {
+    closed = f_close(&_fil) == FR_OK;
+  }
   _open = false;
   _isDir = false;
+  return closed;
 }
 
 bool File::isOpen() const { return _open; }

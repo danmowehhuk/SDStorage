@@ -11,6 +11,7 @@
 
 
 SDStorage           KEYWORD1
+SimpleSDStorage     KEYWORD1
 
 
 #######################################

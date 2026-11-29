@@ -15,7 +15,8 @@ class File : public Stream {
     ~File();
 
     bool open(const char* path, BYTE mode);
-    void close();
+    // Returns false if the file's data couldn't be written to the card.
+    bool close();
     bool isOpen() const;
     bool isDirectory() const;
 
