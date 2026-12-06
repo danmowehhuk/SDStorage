@@ -171,8 +171,8 @@ void testEndsWithIgnoreCase(TestInvocation* t) {
   t->verify(!endsWithIgnoreCase("a@", "a`"), F("'@' and '`' differ by the case bit but are not letters"));
 }
 
-void testFsck_appliesUpperCaseCommitFile(TestInvocation* t) {
-  t->setName(F("fsck() applies a commit file listed in upper case"));
+void testTransaction_fromCommitFileNameIsCommitted(TestInvocation* t) {
+  t->setName(F("Transaction from a commit file name is committed whatever the case"));
   // fsck() builds a Transaction from each file it lists, and that decides
   // whether the transaction is applied or rolled back. FatFs lists 8.3 names
   // upper-case. The mock can't list a directory, so this checks that step.
@@ -1732,7 +1732,7 @@ void setup() {
     testUint64ToString,
     testStringToUint64,
     testEndsWithIgnoreCase,
-    testFsck_appliesUpperCaseCommitFile,
+    testTransaction_fromCommitFileNameIsCommitted,
     testGetPathFromFilename,
     testGetFilenameFromFullName,
     testCreateTransaction_happyPath,
