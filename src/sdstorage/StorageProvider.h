@@ -42,7 +42,7 @@ class StorageProvider {
     SdFat _sd;
 #endif
 
-#if defined(NO_ARDUINO)
+#if defined(NO_ARDUINO) && !defined(__SDSTORAGE_TEST)
     // Caller must have already called BareMetalHAL::spiBegin(sck, mosi,
     // miso) to configure the SPI bus - this only sets the chip-select
     // pin and mounts the filesystem over that already-configured bus.

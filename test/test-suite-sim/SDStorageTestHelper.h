@@ -2,7 +2,9 @@
 #define _SDStorageTestHelper_h
 
 
+#ifndef NO_ARDUINO
 #include <Arduino.h>
+#endif
 #include <Sequence.h>
 #include <sdstorage/FileHelper.h>
 #include <sdstorage/IndexHelpers.h>
@@ -33,19 +35,19 @@ class SDStorageTestHelper {
     char* getIdxDir(SDStorage* sdStorage) {
       return sdStorage->_fileHelper.getIdxDir();
     };
-    bool isValidFAT16Filename(SDStorage* sdStorage, const __FlashStringHelper* filename) {
+    bool isValidFAT16Filename(SDStorage* sdStorage, const FlashStr* filename) {
       char* fname = strdup(filename);
       bool result = sdStorage->_fileHelper.isValidFAT16Filename(fname);
       free(fname);
       return result;
     };
-    bool getPathFromFilename(SDStorage* sdStorage, const __FlashStringHelper* filename, char* buffer, size_t bufferSize) {
+    bool getPathFromFilename(SDStorage* sdStorage, const FlashStr* filename, char* buffer, size_t bufferSize) {
       char* fname = strdup(filename);
       bool result = sdStorage->_fileHelper.getPathFromFilename(fname, buffer, bufferSize);
       free(fname);
       return result;
     };
-    bool getFilenameFromFullName(SDStorage* sdStorage, const __FlashStringHelper* filename, char* buffer, size_t bufferSize) {
+    bool getFilenameFromFullName(SDStorage* sdStorage, const FlashStr* filename, char* buffer, size_t bufferSize) {
       char* fname = strdup(filename);
       bool result = sdStorage->_fileHelper.getFilenameFromFullName(fname, buffer, bufferSize);
       free(fname);
@@ -60,13 +62,13 @@ class SDStorageTestHelper {
     bool getSequenceFilename(SDStorage* sdStorage, sdstorage::Sequence seq, char* buffer, size_t bufferSize) {
       return sdStorage->_fileHelper.sequenceFilename(seq, buffer, bufferSize);
     };
-    FileHelper::Filename toFilename(const __FlashStringHelper* filename) {
+    FileHelper::Filename toFilename(const FlashStr* filename) {
       return FileHelper::Filename(filename);
     };
     bool toIndexLine(IndexEntry* entry, char* buffer, size_t bufferSize) {
       return IndexHelpers::toIndexLine(entry, buffer, bufferSize);
     };
-    IndexEntry parseIndexEntry(const __FlashStringHelper* line) {
+    IndexEntry parseIndexEntry(const FlashStr* line) {
       char* l = strdup(line);  // this is a RAM copy of the flash string
       if (!l) return IndexEntry("");
       IndexEntry result = IndexHelpers::parseIndexEntry(l);

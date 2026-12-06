@@ -2,7 +2,13 @@
 #define _MockSdFat_h
 
 
+#ifndef NO_ARDUINO
 #include <Arduino.h>
+#else
+#include <avr/pgmspace.h>
+#endif
+#include <stdlib.h>
+#include <string.h>
 #include <StringStream.h>
 
 static const char _MOCK_TESTROOT[] PROGMEM = "TESTROOT";
@@ -30,9 +36,11 @@ class MockIndexFile : public Stream {
       return c;
     };
 
-    int peek() override { return _position < _size ? static_cast<unsigned char>(_data[_position]) : -1; };
+    int peek() { return _position < _size ? static_cast<unsigned char>(_data[_position]) : -1; };
 
     size_t write(uint8_t) override { return 0; };
+
+    int availableForWrite() { return 0; };
 
     bool seek(uint32_t position) {
       bool success = position <= _size;
