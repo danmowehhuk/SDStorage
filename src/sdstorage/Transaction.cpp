@@ -18,7 +18,7 @@ Transaction::Transaction(FileHelper* fileHelper):
 Transaction::Transaction(FileHelper* fileHelper, const char* txnFilename):
       StreamableDTO(), _fileHelper(fileHelper) {
   char* commitExtension = strdup_P(_SDSTORAGE_TXN_COMMIT_EXTSN);
-  if (endsWith(txnFilename, commitExtension)) {
+  if (endsWithIgnoreCase(txnFilename, commitExtension)) {
     setCommitted();    
   }
   free(commitExtension);

@@ -14,6 +14,8 @@ namespace SDStorageStrings {
   bool startsWith(const char* str, const char* prefix);
   bool endsWith(const char* str, const char* suffix);
   bool endsWith(const char* str, const FlashStr* suffix);
+  // As endsWith(), ignoring ASCII letter case
+  bool endsWithIgnoreCase(const char* str, const char* suffix);
   bool isEmpty(const char* str);
   bool isEmpty(const FlashStr* str);
   bool isEmpty_P(const char* str);

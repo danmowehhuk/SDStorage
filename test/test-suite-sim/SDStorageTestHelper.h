@@ -7,12 +7,20 @@
 #include <sdstorage/FileHelper.h>
 #include <sdstorage/IndexHelpers.h>
 #include <sdstorage/Strings.h>
+#include <sdstorage/Transaction.h>
 
 using namespace SDStorageStrings;
 
 class SDStorageTestHelper {
 
   public:
+    // As fsck() builds one from a commit file it finds. The caller deletes it.
+    Transaction* txnFromFile(SDStorage* sdStorage, const char* txnFilename) {
+      return new Transaction(&sdStorage->_fileHelper, txnFilename);
+    };
+    bool isCommitted(Transaction* txn) {
+      return txn->_isCommitted;
+    };
     bool canonicalFilename(SDStorage* sdStorage, FileHelper::Filename filename, char* buffer, size_t bufferSize) {
       return sdStorage->_fileHelper.canonicalFilename(filename, buffer, bufferSize);
     };

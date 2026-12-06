@@ -66,6 +66,22 @@ namespace SDStorageStrings {
     return result;
   }
 
+  bool endsWithIgnoreCase(const char* str, const char* suffix) {
+    if (!str || !suffix) return false;
+    size_t strLen = strlen(str);
+    size_t suffixLen = strlen(suffix);
+    if (suffixLen > strLen) return false;
+    str += strLen - suffixLen;
+    while (*suffix) {
+      char a = *str++;
+      char b = *suffix++;
+      if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+      if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+      if (a != b) return false;
+    }
+    return true;
+  }
+
   bool isEmpty(const char* str) {
     return (!str || str[0] == '\0');
   };

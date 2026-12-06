@@ -110,9 +110,7 @@ int main() {
     testSeqCurrentNext,
     testSeqPeekNext_matchesNextInTxn,
     testFsckRecoversStaleTransaction,
-    // testFsck fails here: FatFs lists names upper-case (8.3, no LFN) and
-    // fsck() matches the ".cmt" extension case-sensitively, so it rolls back
-    // a committed transaction instead of applying it.
+    testFsck,
     testTransaction_repeatFileEdit,
     testTransaction_repeatFileAndIndexEdits,
     testTransaction_repeatFileIndexAndSequenceEdits
