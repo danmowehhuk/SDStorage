@@ -41,6 +41,10 @@ bool cardRemove(const char* path) {
   return f_unlink(path) == FR_OK;
 }
 
+bool cardRmdir(const char* path) {
+  return f_unlink(path) == FR_OK;
+}
+
 bool cardDirEmpty(const char* path) {
   FATFS_DIR dir;
   FILINFO fno;

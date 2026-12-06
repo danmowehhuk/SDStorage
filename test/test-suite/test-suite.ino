@@ -27,6 +27,10 @@ bool cardRemove(const char* path) {
   return sdFat->remove(path);
 }
 
+bool cardRmdir(const char* path) {
+  return sdFat->rmdir(path);
+}
+
 bool cardDirEmpty(const char* path) {
   File dir = sdFat->open(path);
   bool empty = dir && !dir.openNextFile();
@@ -68,8 +72,8 @@ void setup() {
   pinMode(usbChipSelect, OUTPUT);
   digitalWrite(usbChipSelect, HIGH);
 
-  // Compile-checked only: no available Arduino-compatible board has an SD
-  // card, and SimulIDE can't simulate one. The same tests run on hardware
+  // Not run by the maintainer: the dev board's SD chip-select pin isn't an
+  // Arduino pin, and SimulIDE has no SD card. The same tests run on hardware
   // in ../test-suite-avr.
   TestFunction tests[] = {
     testBegin,
