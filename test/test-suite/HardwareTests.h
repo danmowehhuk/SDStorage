@@ -18,6 +18,8 @@
 
 bool cardExists(const char* path);
 bool cardRemove(const char* path);
+// Removes an empty directory
+bool cardRmdir(const char* path);
 // True if the directory holds nothing
 bool cardDirEmpty(const char* path);
 // Reads path into buffer, null-terminated
@@ -76,7 +78,7 @@ void testMkdir(TestInvocation* t) {
   t->setName(F("mkdir() creates a directory"));
   t->verify(beginSuccess, F("SKIPPED"));
   if (!t->passed()) return;
-  sdStorage.erase(F("mydir"));
+  cardRmdir("/TESTROOT/mydir");
 
   t->verify(!sdStorage.exists(F("mydir")), F("mydir already exists"));
   if (!t->passed()) return;
@@ -86,7 +88,7 @@ void testMkdir(TestInvocation* t) {
   if (!t->passed()) return;
 
   // cleanup
-  t->verify(sdStorage.erase(F("mydir")), F("erase (rmdir) failed"));
+  t->verify(cardRmdir("/TESTROOT/mydir"), F("rmdir failed"));
   if (!t->passed()) return;
   t->verify(!sdStorage.exists(F("mydir")), F("mydir not erased"));
 }
@@ -150,8 +152,8 @@ void testSimpleStorage_makesDirs(TestInvocation* t) {
   if (!t->passed()) return;
   SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
   sdStorage.erase(F("dir1/dir2/simple.txt"));
-  sdStorage.erase(F("dir1/dir2"));
-  sdStorage.erase(F("dir1"));
+  cardRmdir("/TESTROOT/dir1/dir2");
+  cardRmdir("/TESTROOT/dir1");
   char buffer[16];
 
   t->verify(!sdStorage.exists(F("dir1")), F("dir1 already exists"));
@@ -166,8 +168,8 @@ void testSimpleStorage_makesDirs(TestInvocation* t) {
 
   // cleanup
   t->verify(sdStorage.erase(F("dir1/dir2/simple.txt")), F("Erase failed"));
-  t->verify(sdStorage.erase(F("dir1/dir2")), F("erase (rmdir) of dir2 failed"));
-  t->verify(sdStorage.erase(F("dir1")), F("erase (rmdir) of dir1 failed"));
+  t->verify(cardRmdir("/TESTROOT/dir1/dir2"), F("rmdir of dir2 failed"));
+  t->verify(cardRmdir("/TESTROOT/dir1"), F("rmdir of dir1 failed"));
 }
 
 void testPurge(TestInvocation* t) {
@@ -650,7 +652,7 @@ void testCreateFile_inDirectory(TestInvocation* t) {
   t->verify(beginSuccess, F("SKIPPED"));
   if (!t->passed()) return;
   sdStorage.erase(F("dirA/myDTO.dat"));
-  sdStorage.erase(F("dirA"));
+  cardRmdir("/TESTROOT/dirA");
 
   StreamableDTO dto;
   t->verify(!sdStorage.exists(F("dirA")), F("dirA already exists"));
@@ -662,7 +664,7 @@ void testCreateFile_inDirectory(TestInvocation* t) {
   // cleanup
   t->verify(sdStorage.erase(F("dirA/myDTO.dat")), F("Erase failed"));
   t->verify(!sdStorage.exists(F("dirA/myDTO.dat")), F("dirA/myDTO.dat not erased"));
-  t->verify(sdStorage.erase(F("dirA")), F("Erase of dirA failed"));
+  t->verify(cardRmdir("/TESTROOT/dirA"), F("rmdir of dirA failed"));
   t->verify(!sdStorage.exists(F("dirA")), F("dirA not erased"));
 }
 
