@@ -282,7 +282,7 @@ bool SDStorage::fsck() {
     char filename[FileHelper::MAX_FILENAME_LENGTH];
     snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), fno.fname);
 
-    if (endsWith(filename, commitExtension)) {
+    if (endsWithIgnoreCase(filename, commitExtension)) {
       // Leftover commit file needs to be applied
       Transaction* txn = new Transaction(&_fileHelper, filename);
       File file;
@@ -408,7 +408,7 @@ bool SDStorage::fsck() {
     char filename[FileHelper::MAX_FILENAME_LENGTH];
     snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), shortname);
 
-    if (endsWith(filename, commitExtension)) {
+    if (endsWithIgnoreCase(filename, commitExtension)) {
       // Leftover commit file needs to be applied
       Transaction* txn = new Transaction(&_fileHelper, filename);
       _streams->load(&file, txn);

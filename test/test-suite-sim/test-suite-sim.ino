@@ -156,6 +156,37 @@ void testStringToUint64(TestInvocation* t) {
   t->verify(stringToUint64(nullptr) == 0, F("Should return 0 for nullptr"));
 }
 
+void testEndsWithIgnoreCase(TestInvocation* t) {
+  t->setName(F("endsWithIgnoreCase() ignores ASCII case"));
+  t->verify(endsWithIgnoreCase("52.cmt", ".cmt"), F("same case"));
+  t->verify(endsWithIgnoreCase("52.CMT", ".cmt"), F("upper-case string"));
+  t->verify(endsWithIgnoreCase("52.cmt", ".CMT"), F("upper-case suffix"));
+  t->verify(endsWithIgnoreCase("52.CmT", ".cMt"), F("mixed case"));
+  t->verify(endsWithIgnoreCase("abc", ""), F("empty suffix"));
+  t->verify(!endsWithIgnoreCase("52.txn", ".cmt"), F("different suffix"));
+  t->verify(!endsWithIgnoreCase("cmt", ".cmt"), F("suffix longer than string"));
+  t->verify(!endsWithIgnoreCase("52.cmt.x", ".cmt"), F("suffix not at the end"));
+  t->verify(!endsWithIgnoreCase(nullptr, ".cmt"), F("null string"));
+  t->verify(!endsWithIgnoreCase("52.cmt", nullptr), F("null suffix"));
+  t->verify(!endsWithIgnoreCase("a@", "a`"), F("'@' and '`' differ by the case bit but are not letters"));
+}
+
+void testTransaction_fromCommitFileNameIsCommitted(TestInvocation* t) {
+  t->setName(F("Transaction from a commit file name is committed whatever the case"));
+  // fsck() builds a Transaction from each file it lists, and that decides
+  // whether the transaction is applied or rolled back. FatFs lists 8.3 names
+  // upper-case. The mock can't list a directory, so this checks that step.
+  Transaction* lower = helper.txnFromFile(sdStorage, "/TESTROOT/~WORK/52.cmt");
+  Transaction* upper = helper.txnFromFile(sdStorage, "/TESTROOT/~WORK/52.CMT");
+  Transaction* notCommit = helper.txnFromFile(sdStorage, "/TESTROOT/~WORK/52.TXN");
+  t->verify(helper.isCommitted(lower), F("52.cmt should be committed"));
+  t->verify(helper.isCommitted(upper), F("52.CMT should be committed"));
+  t->verify(!helper.isCommitted(notCommit), F("52.TXN should not be committed"));
+  delete lower;
+  delete upper;
+  delete notCommit;
+}
+
 void testGetPathFromFilename(TestInvocation* t) {
   t->setName(F("Extract path from filename"));
   char path[64];
@@ -1700,6 +1731,8 @@ void setup() {
     testIsValidFAT16Filename,
     testUint64ToString,
     testStringToUint64,
+    testEndsWithIgnoreCase,
+    testTransaction_fromCommitFileNameIsCommitted,
     testGetPathFromFilename,
     testGetFilenameFromFullName,
     testCreateTransaction_happyPath,

@@ -57,8 +57,7 @@ bool cardWriteChunk(const char* text) {
 }
 
 bool cardWriteEnd() {
-  cardFile.close();
-  return true;
+  return cardFile.close();
 }
 
 void setup() {
