@@ -13,7 +13,9 @@ class FileChecksum {
     static const uint8_t TRAILER_LENGTH = 11;
     static const uint32_t INITIAL = 0xFFFFFFFF;
 
-    // Adds a byte to a running CRC, which starts at INITIAL.
+    // Params:
+    //   crc  - the running CRC, which starts at INITIAL; gets the byte added
+    //   byte - the next byte
     static void update(uint32_t* crc, uint8_t byte);
 
     // Params:

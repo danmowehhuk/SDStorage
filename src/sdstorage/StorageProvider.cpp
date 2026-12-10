@@ -108,7 +108,8 @@ bool StorageProvider::_writeTxnToStream(const char* filename, Transaction* txn, 
   if (!file.open(filename, FA_CREATE_ALWAYS | FA_WRITE)) return false;
   dest = &file;
 #else
-  File file = _sd.open(filename, FILE_WRITE);
+  // FILE_WRITE appends, so truncate: a rewrite would end with two trailers.
+  File file = _sd.open(filename, O_WRONLY | O_CREAT | O_TRUNC);
   if (!file) return false;
   dest = &file;
 #endif
@@ -290,7 +291,8 @@ bool StorageProvider::_writeToStream(const char* filename, StreamableDTO* dto, v
   if (!file.open(filename, FA_CREATE_ALWAYS | FA_WRITE)) return false;
   dest = &file;
 #else
-  File file = _sd.open(filename, FILE_WRITE);
+  // FILE_WRITE appends, so truncate: a rewrite would end with two trailers.
+  File file = _sd.open(filename, O_WRONLY | O_CREAT | O_TRUNC);
   if (!file) return false;
   dest = &file;
 #endif

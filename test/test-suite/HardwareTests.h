@@ -1044,15 +1044,19 @@ void testFsck_damagedCommitFileMovesWorkDir(TestInvocation* t) {
   char line[64];
   static const char fmt[] PROGMEM = "%s=%s\n";
   snprintf_P(line, sizeof(line), fmt, named, helper.getTmpFilename(txn, named));
-  // The trailer of the line as written, then one byte of the line changed,
-  // as card damage after the commit file was written leaves it
-  bool written = checkedWriteBegin(commitPath);
+  // The line intact and its trailer changed, as card damage after the commit
+  // file was written leaves it: without the check, the commit would apply.
+  uint32_t crc = FileChecksum::INITIAL;
   for (const char* p = line; *p; p++) {
-    FileChecksum::update(&checkedCrc, (uint8_t)*p);
+    FileChecksum::update(&crc, (uint8_t)*p);
   }
-  line[1] = 'X';
-  written = written && cardWriteChunk(line);
-  t->verify(checkedWriteEnd() && written, F("writing the commit file failed"));
+  char trailer[FileChecksum::TRAILER_LENGTH + 1];
+  FileChecksum::formatTrailer(crc, trailer);
+  trailer[2] = trailer[2] == '0' ? '1' : '0';
+  bool written = cardWriteBegin(commitPath);
+  written = cardWriteChunk(line) && written;
+  written = cardWriteChunk(trailer) && written;
+  t->verify(cardWriteEnd() && written, F("writing the commit file failed"));
   t->verify(cardWrite(helper.getTmpFilename(txn, named), "d=1\n"), F("writing the tmp file failed"));
   delete txn;
   if (!t->passed()) return;

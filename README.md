@@ -72,7 +72,7 @@ With SdFat (the Arduino build), SDStorage can't undo every rename a reset cut sh
 
 **Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()`, a `SimpleSDStorage` read, a sequence read (which calls `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
 
-Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line and read as damaged. A card used with 1.x must be purged or re-created.
+Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
 
 **Saving a DTO:** Once initialized, saving a DTO to a file with `save(filename, dto)`. For example, using an untyped StreamableDTO or your custom DTO class:
 

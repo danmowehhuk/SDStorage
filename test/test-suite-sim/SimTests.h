@@ -2499,4 +2499,28 @@ void testIdxRename_rejectsDamagedIndex(TestInvocation* t) {
   sdStorage->abortTxn(txn, &ts);
 }
 
+void testSave_failedWriteAborts(TestInvocation* t) {
+  t->setName(F("save() whose write fails aborts its implicit transaction"));
+  MockSdFat::TestState ts;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsReturn[0] = false; // /TESTROOT/writeMe.dat exists?
+  ts.onExistsReturn[1] = true;  // /TESTROOT exists?
+  ts.onIsDirectoryReturn = true; // /TESTROOT is a dir
+  ts.onWriteFileFails = true;
+  StreamableDTO dto;
+  dto.put("def", "ghi");
+  t->verify(!sdStorage->save(&ts, F("writeMe.dat"), &dto), F("save() should fail"));
+  // Aborting removes the .txn and releases the lock; otherwise the next
+  // save() of writeMe.dat waits on the lock forever
+  t->verify(endsWith(ts.removeCaptor, F(".txn")), F("The implicit transaction wasn't aborted"));
+}
+
+void testChecksum_elevenByteFileThatIsntATrailer(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file a trailer long that isn't one"));
+  char buffer[32];
+  t->verify(!readChecked("0123456789\n", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
+}
+
 #endif

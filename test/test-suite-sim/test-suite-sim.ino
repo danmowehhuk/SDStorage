@@ -154,7 +154,9 @@ void setup() {
     testIdxUpsert_damagedIndexInTxnFails,
     testIdxLookup_ignoresTrailerLine,
     testIdxRemove_rejectsDamagedIndex,
-    testIdxRename_rejectsDamagedIndex
+    testIdxRename_rejectsDamagedIndex,
+    testSave_failedWriteAborts,
+    testChecksum_elevenByteFileThatIsntATrailer
   };
 
   runTestSuiteShowMem(tests, before, after);
