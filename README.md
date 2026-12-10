@@ -59,6 +59,15 @@ if (!sdStorage.begin()) {
 }
 ```
 
+`begin()` fails only if the card can't be mounted or the working directories can't be made. It also recovers saves that a reset or power loss interrupted (see [Transactions](#transactions-atomic-updates)), and `getRecoveryResult()` says what it did:
+
+- `NONE`: nothing was interrupted.
+- `FINISHED_COMMITS`: interrupted commits were finished.
+- `LOST_FILES`: a commit's change couldn't be applied even after retries, so its file is now missing. The commit's other changes were applied.
+- `MOVED_WORK_DIR`: the work directory couldn't be cleaned up, so it moved to `~LOST/<n>` under the root directory and a new one was made. The card is damaged.
+
+SDStorage never deletes anything in `~LOST`, and `purge()` keeps it.
+
 **Saving a DTO:** Once initialized, saving a DTO to a file with `save(filename, dto)`. For example, using an untyped StreamableDTO or your custom DTO class:
 
 ```cpp
@@ -95,7 +104,7 @@ if (sdStorage.exists(filename)) {
 }
 ```
 
-**Starting from an empty root:** `purge()` deletes everything under the root directory, then recreates SDStorage's working directories. It's meant for test suites that need a known starting state; call it after `begin()`, with no transaction open. Give such a suite its own root directory so it never purges real data:
+**Starting from an empty root:** `purge()` deletes everything under the root directory except `~LOST`, then recreates SDStorage's working directories. It's meant for test suites that need a known starting state; call it after `begin()`, with no transaction open. Give such a suite its own root directory so it never purges real data:
 
 ```cpp
 if (!sdStorage.begin() || !sdStorage.purge()) {
@@ -283,7 +292,7 @@ For more details, see the [`sequence` example](/examples/sequence/sequence.ino).
 
 ## Transactions: Atomic Updates
 
-`SDStorage` can perform atomic updates (all succeeding or all failing) of multiple files, indexes, and/or sequences with transactions. If power is lost during a write operation, `SDStorage` will try to complete the transaction on restart, or it will abort and clean up, leaving everything unchanged. Even if you don’t use transactions explicitly, SDStorage wraps each individual write in an implicit transaction, allowing recovery from partial writes on restart.
+`SDStorage` can perform atomic updates (all succeeding or all failing) of multiple files, indexes, and/or sequences with transactions. If power is lost during a write operation, `begin()` completes the transaction on restart if it was committed, or aborts and cleans up, leaving everything unchanged. A commit that fails part way while running is left for the next `begin()` to finish, and each of its steps is retried first. Even if you don’t use transactions explicitly, SDStorage wraps each individual write in an implicit transaction, allowing recovery from partial writes on restart.
 
 You can have multiple transactions at the same time, but they do not nest. Also, they cannot include any of the same files, indexes, or sequences. Trying to begin a transaction with a file, index, or sequence that is already part of another transaction will cause the system to hang.
 
