@@ -105,7 +105,14 @@ class StorageProvider {
     // allocated, for an entry that shares its chain with another. SdFat can't,
     // so it always returns false there.
     bool _removeEntryOnly(const char* filename, void* testState = nullptr);
-    bool _writeIndexLine(const char* indexFilename, const char* line, void* testState = nullptr);
+
+    // Replaces an index file with one line.
+    // Params:
+    //   indexFilename - the index file's absolute name
+    //   line          - the line, without its newline
+    //   testState     - the mock's state, in the test build
+    // Returns true if the index was written, false otherwise.
+    bool _writeNewIndex(const char* indexFilename, const char* line, void* testState = nullptr);
 
     // Reads a whole file as text.
     // Params:
@@ -126,11 +133,24 @@ class StorageProvider {
     // Returns true if the text was written, false otherwise.
     bool _writeText(const char* filename, const char* text, void* testState = nullptr);
 
-    // Rewrites indexFilename into tmpFilename through filter, dropping repeated
-    // keys. False if it couldn't, or if filter stopped it: tmpFilename is then
-    // incomplete and must not be used.
-    bool _updateIndex(const char* indexFilename, const char* tmpFilename, 
-          StreamableManager::FilterFunction filter, void* statePtr, void* testState = nullptr);
+    // Rewrites an index into another file through a filter, dropping repeated
+    // keys.
+    // Params:
+    //   indexFilename     - the index file's absolute name
+    //   tmpFilename       - the file to write
+    //   filter            - called with each line
+    //   statePtr          - passed to filter
+    //   lineAtEnd         - a line to write after the others, without its
+    //                       newline; nullptr for none
+    //   lineAlreadyPlaced - read once filter is done: if true, lineAtEnd isn't
+    //                       written. nullptr writes it.
+    //   testState         - the mock's state, in the test build
+    // Returns false if the index couldn't be read or written, fails its
+    // checksum, or filter stopped the rewrite: tmpFilename is then incomplete
+    // and must not be used.
+    bool _updateIndex(const char* indexFilename, const char* tmpFilename,
+          StreamableManager::FilterFunction filter, void* statePtr,
+          const char* lineAtEnd, const bool* lineAlreadyPlaced, void* testState = nullptr);
 
     // Pipes an index's lines through filter until the end of the index or
     // until filter returns false. A binary search skips the lines before

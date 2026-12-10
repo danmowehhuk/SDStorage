@@ -131,7 +131,32 @@ void setup() {
     testFsck_leftoverOfUnknownSharingIsKept,
     testFsck_leftoverCommitFileIsKept,
     testFsck_tornMoveFoundBehindAGap,
-    testFsck_tornMoveCheckFailsWhenItCantTell
+    testFsck_tornMoveCheckFailsWhenItCantTell,
+    testCrc32_knownVector,
+    testChecksum_roundTrip,
+    testChecksum_writeFails,
+    testChecksum_flippedByte,
+    testChecksum_missingTrailer,
+    testChecksum_cutShort,
+    testChecksum_tooShortFile,
+    testChecksum_emptyFile,
+    testContentBoundFile_hidesTrailer,
+    testContentBoundFile_shorterThanTrailer,
+    testLoad_rejectsDamagedFile,
+    testLoad_rejectsFileWithoutTrailer,
+    testSave_writesTrailer,
+    testBeginTxn_writesTrailer,
+    testSimpleRead_rejectsDamagedFile,
+    testSeqCurrent_damagedSequenceCallsErrFunction,
+    testFsck_damagedCommitFileIsntApplied,
+    testIdxUpsert_writesTrailer,
+    testIdxUpsert_rejectsDamagedIndex,
+    testIdxUpsert_damagedIndexInTxnFails,
+    testIdxLookup_ignoresTrailerLine,
+    testIdxRemove_rejectsDamagedIndex,
+    testIdxRename_rejectsDamagedIndex,
+    testSave_failedWriteAborts,
+    testChecksum_elevenByteFileThatIsntATrailer
   };
 
   runTestSuiteShowMem(tests, before, after);

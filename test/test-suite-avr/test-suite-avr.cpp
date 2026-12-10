@@ -140,6 +140,7 @@ int main() {
     testFsck_tornWorkDirMove,
     testFsck_uncleanableWorkDirMovesToLost,
     testFsck_unappliableEntryIsLost,
+    testFsck_damagedCommitFileMovesWorkDir,
     testPurge_keepsLostDir
   };
   runTestSuiteShowMem(tests, before);

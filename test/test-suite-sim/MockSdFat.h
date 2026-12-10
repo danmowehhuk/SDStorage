@@ -118,6 +118,7 @@ class MockSdFat {
       char* readTextFilenameCaptor = nullptr;
       char* writeTextFilenameCaptor = nullptr;
       bool onWriteTextFails = false;
+      bool onWriteFileFails = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -265,7 +266,7 @@ class MockSdFat {
 
     Stream* writeFileStream(const char* filename, void* testState) {
       TestState* ts = static_cast<TestState*>(testState);
-      return &(ts->writeDataCaptor);
+      return ts->onWriteFileFails ? nullptr : &(ts->writeDataCaptor);
     };
 
     Stream* writeTxnFileStream(const char* filename, void* testState) {

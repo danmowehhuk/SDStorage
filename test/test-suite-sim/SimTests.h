@@ -445,7 +445,7 @@ void testLoadFile(TestInvocation* t) {
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // myFile.dat exists?
 
-  ts.onLoadData = strdup(F("foo=bar\n"));
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
   t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts), F("Load failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
@@ -462,7 +462,7 @@ void testLoadFile_withTxn_readsStagedEdit(TestInvocation* t) {
 
   ts.onExistsReturn[2] = true; // getReadSource: staged tmp file exists (written earlier in this txn)
   ts.onExistsReturn[3] = true; // load's own exists() check on the resolved readSource (the tmp file)
-  ts.onLoadData = strdup(F("foo=bar\n"));
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
   t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts, txn), F("Load with txn failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
@@ -484,14 +484,14 @@ void testSaveFile_noTxn(TestInvocation* t) {
   StreamableDTO dto;
   dto.put("def", "ghi");
   t->verify(sdStorage->save(&ts, F("writeMe.dat"), &dto), F("Save failed"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("def=ghi\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("def=ghi\n")), F("Unexpected data written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
 void testSimpleRead(TestInvocation* t) {
   t->setName(F("Simple storage reads a whole file under the root"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD1234"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
   char buffer[9];
   t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read failed"));
@@ -511,7 +511,7 @@ void testSimpleRead_missingFile(TestInvocation* t) {
 void testSimpleRead_doesntFit(TestInvocation* t) {
   t->setName(F("Simple storage fails to read a file too long for the buffer"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD12345"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD12345"));
   char buffer[9];
   t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read of a file too long should fail"));
@@ -521,7 +521,7 @@ void testSimpleRead_doesntFit(TestInvocation* t) {
 void testSimpleRead_emptyFile(TestInvocation* t) {
   t->setName(F("Simple storage reads an empty file as empty text"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F(""));
+  ts.onReadTextData = helper.withTrailer(F(""));
   char buffer[9] = "stale";
   t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read failed"));
@@ -531,7 +531,7 @@ void testSimpleRead_emptyFile(TestInvocation* t) {
 void testSimpleRead_invalidName(TestInvocation* t) {
   t->setName(F("Simple storage rejects an invalid FAT16 name"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD1234"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
   char buffer[9] = "stale";
   t->verify(!sdStorage->getSimpleSDStorage()->read(F("toolongname.txt"), buffer, sizeof(buffer), &ts),
         F("Read of an invalid name should fail"));
@@ -556,7 +556,7 @@ void testSimpleWrite(TestInvocation* t) {
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
   t->verify(sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write failed"));
-  t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
+  t->verify(helper.hasValidTrailer(ts.writeTextDataCaptor.get(), F("ABCD1234")), F("Unexpected text written"));
   t->verify(isTmpFile(ts.writeTextFilenameCaptor), F("The text should go to a tmp file"));
   t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/simple.txt"), F("The tmp file should become simple.txt"));
 }
@@ -691,7 +691,7 @@ void testSeqCurrent_existingValue(TestInvocation* t) {
   t->setName(F("Sequence current() - existing value"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists
-  ts.onLoadData = strdup(F("v=42\n"));
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
 
   t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), &ts) == 42, F("Expected 42"));
 }
@@ -707,7 +707,7 @@ void testSeqInit_happyPath(TestInvocation* t) {
   ts.onRemoveReturn = true;
 
   t->verify(sdStorage->seqInit(&ts, Sequence(F("mySeq")), 1000), F("seqInit failed"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1000\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1000\n")), F("Unexpected data written"));
 }
 
 void testSeqInit_rejectsZero(TestInvocation* t) {
@@ -733,7 +733,7 @@ void testSeqNext_firstValueNoTxn(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
   t->verify(result == 1, F("Expected 1 for a brand-new sequence's first next()"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
@@ -741,7 +741,7 @@ void testSeqNext_incrementsExistingValue(TestInvocation* t) {
   t->setName(F("Sequence next() - increments an existing value"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
   ts.onExistsReturn[1] = true; // mySeq.seq exists (beginTxn's addFileToTxn)
   ts.onExistsReturn[2] = false; // mySeq's tmp file doesn't exist yet
   ts.onRenameReturn = true;
@@ -749,14 +749,14 @@ void testSeqNext_incrementsExistingValue(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
   t->verify(result == 42, F("Expected 42"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=42\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=42\n")), F("Unexpected data written"));
 }
 
 void testSeqNext_overflowCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence next() - overflow calls errFunction, does not write"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("v=18446744073709551615\n")); // UINT64_MAX
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n")); // UINT64_MAX
 
   errThrown = false;
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
@@ -773,7 +773,7 @@ void testSeqNext_corruptZeroValueCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence next() - existing file with unparseable/zero value calls errFunction, does not reset"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("garbage\n")); // no "v=" key parses to value 0
+  ts.onLoadData = helper.withTrailer(F("garbage\n")); // no "v=" key parses to value 0
   ts.onExistsReturn[1] = true; // mySeq.seq still exists (next()'s curr==0 anomaly check)
 
   errThrown = false;
@@ -787,7 +787,7 @@ void testSeqCurrent_stringify(TestInvocation* t) {
   t->setName(F("Sequence current() - stringify overload"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=42\n"));
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
 
   char out[21];
   t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), out, toDecimalString, &ts), F("seqCurrent stringify failed"));
@@ -814,7 +814,7 @@ void testSeqNext_stringify_overflowFails(TestInvocation* t) {
   t->setName(F("Sequence next() - stringify overload returns false on overflow"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=18446744073709551615\n"));
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n"));
 
   char out[21];
   t->verify(!sdStorage->seqNext(&ts, Sequence(F("mySeq")), out, toDecimalString), F("Should have failed on overflow"));
@@ -835,7 +835,7 @@ void testSeqPeekNext_existingValue(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - an existing value peeks one more, writes nothing"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
 
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 42, F("Expected 42"));
   t->verify(!ts.writeDataCaptor.get() || strlen(ts.writeDataCaptor.get()) == 0, F("Should not have written anything"));
@@ -845,7 +845,7 @@ void testSeqPeekNext_overflowCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - overflow calls errFunction"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=18446744073709551615\n")); // UINT64_MAX
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n")); // UINT64_MAX
 
   errThrown = false;
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 0, F("Expected 0 on overflow"));
@@ -856,7 +856,7 @@ void testSeqPeekNext_corruptValueCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - an unparseable existing file calls errFunction"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("garbage\n"));
+  ts.onLoadData = helper.withTrailer(F("garbage\n"));
 
   errThrown = false;
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 0, F("Expected 0 on a corrupt file"));
@@ -867,7 +867,7 @@ void testSeqPeekNext_stringify(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - stringify overload"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
 
   char out[21];
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), out, toDecimalString, &ts), F("seqPeekNext stringify failed"));
@@ -905,7 +905,7 @@ void testSeqNext_withExplicitTxn(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(result == 1, F("Expected 1"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written"));
 
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
@@ -937,7 +937,7 @@ void testSeqNext_withExplicitTxn_calledTwice(TestInvocation* t) {
   ts.onExistsReturn[5] = false;
   uint64_t first = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(first == 1, F("Expected 1 on first call"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written on first call"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written on first call"));
 
   // Second next() call: the pending tmp file now exists, holding the value
   // written by the first call - next() must read that instead of the
@@ -948,7 +948,7 @@ void testSeqNext_withExplicitTxn_calledTwice(TestInvocation* t) {
   ts.writeDataCaptor.reset();
   uint64_t second = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(second == 2, F("Expected 2 on second call - must not repeat 1"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=2\n"), F("Unexpected data written on second call"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=2\n")), F("Unexpected data written on second call"));
 
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
@@ -981,7 +981,7 @@ void testSeqNext_explicitTxn_pendingValueLoadFailureCallsErrFunction(TestInvocat
   // to writing 1 again.
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
-  ts.onLoadData = strdup(F("garbage\n"));
+  ts.onLoadData = helper.withTrailer(F("garbage\n"));
   ts.writeDataCaptor.reset();
 
   errThrown = false;
@@ -1039,7 +1039,7 @@ void testIdxUpsert_firstEntryNoTxn(TestInvocation *t) {
 
   IndexEntry entry(F("fan"), F("1"));
   t->verify(sdStorage->idxUpsert(&ts, Index(F("myIndex")), &entry), F("First entry insert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("fan=1\n"), F("Unexpected first index entry written"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("fan=1\n")), F("Unexpected first index entry written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
@@ -1059,7 +1059,7 @@ void testIdxUpsert_firstEntryWithTxn(TestInvocation *t) {
   ts.onExistsReturn[4] = false; // idxUpsert: readSource (original) doesn't exist -> first write
   IndexEntry entry(F("fan"), F("1"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry, txn), F("First entry insert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("fan=1\n"), F("Unexpected first index entry written"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("fan=1\n")), F("Unexpected first index entry written"));
 
   ts.onExistsAlways = true; // simplify rest of the test
   ts.onExistsAlwaysReturn = true; // all tmp files exist
@@ -1083,10 +1083,10 @@ void testIdxUpsert_firstLine(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("fan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("fan=1\n"));
   IndexEntry entry1(F("ear"), F("6"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Insert first line failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n"), F("Inserted first line in wrong position"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n")), F("Inserted first line in wrong position"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1105,10 +1105,10 @@ void testIdxUpsert_betweenLines(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
   IndexEntry entry1(F("egg"), F("12"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Insert between lines failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\negg=12\nfan=1\n"), F("Inserted between in wrong position"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\negg=12\nfan=1\n")), F("Inserted between in wrong position"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1127,10 +1127,10 @@ void testIdxUpsert_lastLine(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
   IndexEntry entry1(F("gum"), F("3"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Insert last line failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\ngum=3\n"), F("Inserted after last in wrong position"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\ngum=3\n")), F("Inserted after last in wrong position"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1149,10 +1149,10 @@ void testIdxUpsert_updateLine(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
   IndexEntry entry1(F("fan"), F("3"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Update index entry failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=3\n"), F("Unexpected index data after update entry"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=3\n")), F("Unexpected index data after update entry"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1174,7 +1174,7 @@ void testIdxUpsert_repeatedInSameTxn(TestInvocation *t) {
   ts.onExistsReturn[4] = false; // idxUpsert (1st upsert): readSource doesn't exist -> first-write path
   IndexEntry entry1(F("fan"), F("1"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("First upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("fan=1\n"), F("Unexpected content after first upsert"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("fan=1\n")), F("Unexpected content after first upsert"));
   ts.writeIdxDataCaptor.reset();
 
   ts.onExistsReturn[5] = true; // getReadSource (2nd upsert): tmp now holds the 1st upsert -> readSource = tmp
@@ -1182,10 +1182,10 @@ void testIdxUpsert_repeatedInSameTxn(TestInvocation *t) {
   ts.onExistsReturn[7] = true; // _swapIntoPlace: prior tmp exists -> remove it before renaming scratch into place
   ts.onRemoveReturn = true;
   ts.onRenameReturn = true;
-  ts.onReadIdxData = strdup(F("fan=1\n")); // what the staged tmp file (now readSource) actually holds
+  ts.onReadIdxData = helper.withTrailer(F("fan=1\n")); // what the staged tmp file (now readSource) actually holds
   IndexEntry entry2(F("ear"), F("6"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry2, txn), F("Second upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n"), F("Second upsert lost or duplicated the first entry"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n")), F("Second upsert lost or duplicated the first entry"));
   t->verify(endsWith(ts.readIdxFilenameCaptor, F(".tmp")), F("Second upsert should have read this transaction's own staged tmp file, not the original"));
   t->verify(endsWith(ts.renameOldCaptor, F(".tm2")), F("Expected the scratch file to be renamed into place"));
   t->verify(endsWith(ts.renameNewCaptor, F(".tmp")), F("Expected the scratch file to replace the staged tmp file"));
@@ -1216,10 +1216,10 @@ void testIdxUpsert_sameKeyTwiceBeforeIndexExists(TestInvocation *t) {
   ts.onExistsReturn[7] = true; // _swapIntoPlace: prior tmp exists -> remove before renaming scratch into place
   ts.onRemoveReturn = true;
   ts.onRenameReturn = true;
-  ts.onReadIdxData = strdup(F("fan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("fan=1\n"));
   IndexEntry entry2(F("fan"), F("2"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry2, txn), F("Second upsert (same key) failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("fan=2\n"), F("Upserting the same key twice before the index exists produced a duplicate line"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("fan=2\n")), F("Upserting the same key twice before the index exists produced a duplicate line"));
 
   sdStorage->abortTxn(txn, &ts);
 }
@@ -1237,10 +1237,10 @@ void testIdxUpsert_dropsDuplicateKey(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=3\near=3\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\near=3\nfan=1\n"));
   IndexEntry entry1(F("gum"), F("2"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=3\nfan=1\ngum=2\n"), F("Repeated key not dropped"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=3\nfan=1\ngum=2\n")), F("Repeated key not dropped"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1259,10 +1259,10 @@ void testIdxUpsert_dropsDuplicateKeyAfterUpsert(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=3\nfan=1\nfan=2\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\nfan=1\nfan=2\n"));
   IndexEntry entry1(F("ear"), F("6"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n"), F("Repeated key not dropped"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n")), F("Repeated key not dropped"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1281,10 +1281,10 @@ void testIdxUpsert_updatesDuplicateKey(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=3\near=4\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\near=4\nfan=1\n"));
   IndexEntry entry1(F("ear"), F("6"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n"), F("Repeated key not dropped"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\n")), F("Repeated key not dropped"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1303,7 +1303,7 @@ void testIdxUpsert_stopsAtEmptyKey(TestInvocation* t) {
   ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
   ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
   ts.onRenameReturn = true;     // a swap would succeed, so only the stop can fail the upsert
-  ts.onReadIdxData = strdup(F("ear=3\n=x\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\n=x\nfan=1\n"));
   IndexEntry entry1(F("gum"), F("2"));
   t->verify(!sdStorage->idxUpsert(&ts, myIdx, &entry1, txn), F("Upsert should have failed"));
   t->verify(!ts.renameOldCaptor, F("The incomplete copy replaced the index"));
@@ -1326,9 +1326,9 @@ void testIdxRemove(TestInvocation *t) {
   ts.onExistsReturn[3] = true;  // idxRemove: readSource (original) exists -> proceed
   ts.onExistsReturn[4] = false; // _swapIntoPlace: no prior tmp to remove - this is the first write
   ts.onRenameReturn = true;     // scratch file renamed into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\n"));
   t->verify(sdStorage->idxRemove(&ts, myIdx, F("ear"), txn), F("Remove key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("egg=45\nfan=1\n"), F("Unexpected index data after remove key"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("egg=45\nfan=1\n")), F("Unexpected index data after remove key"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1348,9 +1348,9 @@ void testIdxRemove_duplicateKey(TestInvocation *t) {
   ts.onExistsReturn[3] = true;  // idxRemove: readSource (original) exists -> proceed
   ts.onExistsReturn[4] = false; // _swapIntoPlace: no prior tmp to remove - this is the first write
   ts.onRenameReturn = true;     // scratch file renamed into place as the staged tmp file
-  ts.onReadIdxData = strdup(F("ear=3\nfan=1\nfan=1\ngum=2\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\nfan=1\nfan=1\ngum=2\n"));
   t->verify(sdStorage->idxRemove(&ts, myIdx, F("fan"), txn), F("Remove key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("ear=3\ngum=2\n"), F("Repeated key not removed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=3\ngum=2\n")), F("Repeated key not removed"));
 
   ts.onRemoveReturn = true;
   sdStorage->abortTxn(txn, &ts);
@@ -1379,9 +1379,9 @@ void testIdxRemove_keyAddedEarlierInSameTxn(TestInvocation *t) {
   ts.onExistsReturn[7] = true; // _swapIntoPlace: prior tmp exists -> remove before renaming scratch into place
   ts.onRemoveReturn = true;
   ts.onRenameReturn = true;
-  ts.onReadIdxData = strdup(F("ear=3\n")); // what the staged tmp file (now readSource) actually holds
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\n")); // what the staged tmp file (now readSource) actually holds
   t->verify(sdStorage->idxRemove(&ts, myIdx, F("ear"), txn), F("Remove of the just-upserted key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F(""), F("Key added earlier in this same transaction was not removed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("Key added earlier in this same transaction was not removed"));
 
   sdStorage->abortTxn(txn, &ts);
 }
@@ -1400,9 +1400,9 @@ void testIdxRenameKey_happyPath(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
   ts.onRenameReturn = true; // idxRename's scratch-file swap now renames into place
   ts.onRemoveReturn = true; // ...and removes any previously-staged tmp file first
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\n"));
   t->verify(sdStorage->idxRename(&ts, myIdx, F("egg"), F("bag"), txn), F("Rename key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("bag=45\near=3\nfan=1\n"), F("Unexpected index data after rename key"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("bag=45\near=3\nfan=1\n")), F("Unexpected index data after rename key"));
 
   t->verify(txn, F("txn is null"));
   t->verify(sdStorage->abortTxn(txn, &ts), F("abortTxn failed"));
@@ -1422,9 +1422,9 @@ void testIdxRenameKey_toEarlierKey(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\n"));
   t->verify(sdStorage->idxRename(&ts, myIdx, F("fan"), F("bag"), txn), F("Rename key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("bag=1\near=3\negg=45\n"), F("Unexpected index data after rename key"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("bag=1\near=3\negg=45\n")), F("Unexpected index data after rename key"));
 
   t->verify(sdStorage->abortTxn(txn, &ts), F("abortTxn failed"));
 }
@@ -1443,9 +1443,9 @@ void testIdxRenameKey_duplicateKey(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
-  ts.onReadIdxData = strdup(F("ear=3\nfan=1\nfan=2\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\nfan=1\nfan=2\n"));
   t->verify(sdStorage->idxRename(&ts, myIdx, F("fan"), F("bag"), txn), F("Rename key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("bag=1\near=3\n"), F("Repeated key not dropped"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("bag=1\near=3\n")), F("Repeated key not dropped"));
 
   t->verify(sdStorage->abortTxn(txn, &ts), F("abortTxn failed"));
 }
@@ -1464,7 +1464,7 @@ void testIdxRenameKey_toExistingLaterKey(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\ngum=7\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\ngum=7\n"));
   t->verify(!sdStorage->idxRename(&ts, myIdx, F("ear"), F("fan"), txn), F("Rename key should have failed"));
   t->verify(!ts.renameOldCaptor, F("The incomplete copy replaced the index"));
 
@@ -1485,7 +1485,7 @@ void testIdxRenameKey_toExistingEarlierKey(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\ngum=7\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\ngum=7\n"));
   t->verify(!sdStorage->idxRename(&ts, myIdx, F("fan"), F("ear"), txn), F("Rename key should have failed"));
   t->verify(!ts.renameOldCaptor, F("The incomplete copy replaced the index"));
 
@@ -1505,7 +1505,7 @@ void testIdxRenameKey_keyDoesntExist(TestInvocation *t) {
 
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true; // simplify the rest of the test
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\n"));
   t->verify(!sdStorage->idxRename(&ts, myIdx, F("foo"), F("bag"), txn), F("Rename key should have failed"));
 
   ts.onRemoveReturn = true;
@@ -1536,18 +1536,18 @@ void testIdxRenameKey_addedEarlierInSameTxn(TestInvocation *t) {
   ts.onExistsReturn[7] = true; // _swapIntoPlace: prior tmp exists -> remove before renaming scratch into place
   ts.onRemoveReturn = true;
   ts.onRenameReturn = true;
-  ts.onReadIdxData = strdup(F("egg=45\n"));
+  ts.onReadIdxData = helper.withTrailer(F("egg=45\n"));
   IndexEntry entry2(F("fan"), F("1"));
   t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry2, txn), F("Second upsert failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("egg=45\nfan=1\n"), F("Unexpected content after second upsert"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("egg=45\nfan=1\n")), F("Unexpected content after second upsert"));
   ts.writeIdxDataCaptor.reset();
 
   ts.onExistsReturn[8] = true;  // getReadSource (rename): tmp holds "egg=45\nfan=1" -> readSource = tmp
   ts.onExistsReturn[9] = true;  // _idxScan's own exists() check on readSource (tmp)
   ts.onExistsReturn[10] = true; // _swapIntoPlace: prior tmp exists -> remove before renaming scratch into place
-  ts.onReadIdxData = strdup(F("egg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("egg=45\nfan=1\n"));
   t->verify(sdStorage->idxRename(&ts, myIdx, F("egg"), F("bag"), txn), F("Rename of the just-upserted key failed"));
-  t->verifyEqual(ts.writeIdxDataCaptor.get(), F("bag=45\nfan=1\n"), F("Key added earlier in this transaction was not renamed correctly"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("bag=45\nfan=1\n")), F("Key added earlier in this transaction was not renamed correctly"));
 
   sdStorage->abortTxn(txn, &ts);
 }
@@ -1557,7 +1557,7 @@ void testIdxLookup(TestInvocation *t) {
   MockSdFat::TestState ts;
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
-  ts.onReadIdxData = strdup(F("bar=\near=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("bar=\near=3\negg=45\nfan=1\n"));
 
   Index myIdx(F("myIndex"));
   char buffer[10] = { '\0' };
@@ -1577,7 +1577,7 @@ void testIdxHasKey(TestInvocation *t) {
   ts.onExistsAlwaysReturn = true;
 
   Index myIdx(F("myIndex"));
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nfan=1\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nfan=1\n"));
   t->verify(sdStorage->idxHasKey(myIdx, F("ear"), &ts), F("Key should have existed"));
   t->verify(!sdStorage->idxHasKey(myIdx, F("lap"), &ts), F("Key should not have existed"));
 }
@@ -1587,12 +1587,18 @@ void testIdxHasKey(TestInvocation *t) {
 const uint8_t LARGE_INDEX_KEYS = 100;
 const uint8_t LARGE_INDEX_LINE_LENGTH = 6;
 
-char* largeIndexData() {
+// lastNewline false leaves the last line without its newline.
+char* largeIndexData(bool lastNewline = true) {
   char* data = static_cast<char*>(malloc(LARGE_INDEX_KEYS * LARGE_INDEX_LINE_LENGTH + 1));
   for (uint8_t i = 0; i < LARGE_INDEX_KEYS; i++) {
     snprintf_P(data + i * LARGE_INDEX_LINE_LENGTH, LARGE_INDEX_LINE_LENGTH + 1, PSTR("k%02u=%u\n"), i, i % 10);
   }
-  return data;
+  if (!lastNewline) {
+    data[LARGE_INDEX_KEYS * LARGE_INDEX_LINE_LENGTH - 1] = '\0';
+  }
+  char* checked = helper.withTrailer(data);
+  free(data);
+  return checked;
 }
 
 void testIdxHasKey_largeIndex(TestInvocation *t) {
@@ -1656,8 +1662,7 @@ void testIdxHasKey_largeIndexWithoutLastNewline(TestInvocation *t) {
   MockSdFat::TestState ts;
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
-  ts.onReadIdxData = largeIndexData();
-  ts.onReadIdxData[LARGE_INDEX_KEYS * LARGE_INDEX_LINE_LENGTH - 1] = '\0';
+  ts.onReadIdxData = largeIndexData(false);
 
   Index myIdx(F("myIndex"));
   t->verify(sdStorage->idxHasKey(myIdx, F("k99"), &ts), F("Last key not found"));
@@ -1689,7 +1694,7 @@ void testIdxPrefixSearch_emptySearchString(TestInvocation *t) {
   t->setName(F("Index prefix search with empty search string"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // index file exists
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nera=12\nerf=20\nfan=1\nglob=\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nera=12\nerf=20\nfan=1\nglob=\n"));
 
   Index myIdx(F("myIndex"));
   sdstorage::SearchResults sr("");
@@ -1713,7 +1718,7 @@ void testIdxPrefixSearch_under10Matches(TestInvocation *t) {
   t->setName(F("Index prefix search with <10 matches"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // index file exists
-  ts.onReadIdxData = strdup(F("ear=3\negg=45\nera=12\nerf=20\nfan=1\nglob=\n"));
+  ts.onReadIdxData = helper.withTrailer(F("ear=3\negg=45\nera=12\nerf=20\nfan=1\nglob=\n"));
 
   Index myIdx(F("myIndex"));
   sdstorage::SearchResults sr("e");
@@ -1741,7 +1746,7 @@ void testIdxPrefixSearch_over10Matches(TestInvocation *t) {
   t->setName(F("Index prefix search with >10 matches"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // index file exists
-  ts.onReadIdxData = strdup(F("are=1\near=3\neast=23\ned=209\negg=45\nent=65\nera=12\nerf=20\neta=2\netre=98\neva=4\nexit=4\nfan=1\nglob=\n"));
+  ts.onReadIdxData = helper.withTrailer(F("are=1\near=3\neast=23\ned=209\negg=45\nent=65\nera=12\nerf=20\neta=2\netre=98\neva=4\nexit=4\nfan=1\nglob=\n"));
 
   Index myIdx(F("myIndex"));
   sdstorage::SearchResults sr("e");
@@ -2085,7 +2090,7 @@ void testCommit_failureBlocksNewTxnsUntilBegin(TestInvocation* t) {
 
 // A commit file naming one change: newFile.dat from 1.tmp.
 char* oneChangeCommitData() {
-  return strdup("/TESTROOT/newFile.dat=/TESTROOT/~WORK/1.tmp\n");
+  return helper.withTrailer("/TESTROOT/newFile.dat=/TESTROOT/~WORK/1.tmp\n");
 }
 
 void testFsck_txnTwinOfCommitIsRemovedAlone(TestInvocation* t) {
@@ -2178,6 +2183,344 @@ void testFsck_tornMoveCheckFailsWhenItCantTell(TestInvocation* t) {
   ts.onRemoveEntryOnlyReturn = true;
   t->verify(!helper.removeTornWorkDirMove(sdStorage, &ts), F("removeTornWorkDirMove should fail"));
   t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed"));
+}
+
+// Reads data through a ChecksumReader into buffer, null-terminated.
+// Returns what verify() then says.
+bool readChecked(const char* data, char* buffer, size_t bufferSize) {
+  StringStream src(data);
+  ChecksumReader reader(&src);
+  size_t length = 0;
+  int c;
+  while ((c = reader.read()) >= 0 && length + 1 < bufferSize) {
+    buffer[length++] = (char)c;
+  }
+  buffer[length] = '\0';
+  return reader.verify();
+}
+
+void testCrc32_knownVector(TestInvocation* t) {
+  t->setName(F("CRC-32 of the standard check string"));
+  uint32_t crc = FileChecksum::INITIAL;
+  const char* text = "123456789";
+  for (const char* p = text; *p; p++) {
+    FileChecksum::update(&crc, (uint8_t)*p);
+  }
+  char trailer[FileChecksum::TRAILER_LENGTH + 1];
+  FileChecksum::formatTrailer(crc, trailer);
+  t->verifyEqual(trailer, F("\n#cbf43926\n"));
+}
+
+void testChecksum_roundTrip(TestInvocation* t) {
+  t->setName(F("Checksum writer and reader round-trip"));
+  StringStream out;
+  ChecksumWriter writer(&out);
+  for (const char* p = "a=1\nb=2\n"; *p; p++) {
+    writer.write((uint8_t)*p);
+  }
+  t->verify(writer.finish(), F("finish() failed"));
+  t->verify(helper.hasValidTrailer(out.get(), "a=1\nb=2\n"), F("wrong trailer written"));
+  out.toInStream();
+  ChecksumReader reader(&out);
+  char buffer[32];
+  size_t length = 0;
+  int c;
+  while (reader.available() && (c = reader.read()) >= 0 && length + 1 < sizeof(buffer)) {
+    buffer[length++] = (char)c;
+  }
+  buffer[length] = '\0';
+  t->verifyEqual(buffer, F("a=1\nb=2\n"));
+  t->verify(reader.read() == -1, F("read() served a trailer byte"));
+  t->verify(reader.verify(), F("verify() failed"));
+}
+
+void testChecksum_writeFails(TestInvocation* t) {
+  t->setName(F("Checksum writer reports a failed write"));
+  StringStream out(4);
+  ChecksumWriter writer(&out);
+  for (const char* p = "a=1\n"; *p; p++) {
+    writer.write((uint8_t)*p);
+  }
+  t->verify(!writer.finish(), F("finish() should fail when the trailer doesn't fit"));
+}
+
+void testChecksum_flippedByte(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a changed byte"));
+  char* data = helper.withTrailer("a=1\nb=2\n");
+  data[2] = '9';
+  char buffer[32];
+  t->verify(!readChecked(data, buffer, sizeof(buffer)), F("verify() should fail"));
+  free(data);
+}
+
+void testChecksum_missingTrailer(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file without a trailer"));
+  char buffer[32];
+  t->verify(!readChecked("a=1\nb=2\nc=3\nd=4\n", buffer, sizeof(buffer)), F("verify() should fail"));
+}
+
+void testChecksum_cutShort(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file cut short"));
+  char* data = helper.withTrailer("a=1\nb=2\n");
+  data[strlen(data) - 4] = '\0';
+  char buffer[32];
+  t->verify(!readChecked(data, buffer, sizeof(buffer)), F("verify() should fail"));
+  free(data);
+}
+
+void testChecksum_tooShortFile(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file shorter than a trailer"));
+  char buffer[32];
+  t->verify(!readChecked("abcde", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
+}
+
+void testChecksum_emptyFile(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects an empty file"));
+  char buffer[32];
+  t->verify(!readChecked("", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
+}
+
+void testContentBoundFile_hidesTrailer(TestInvocation* t) {
+  t->setName(F("ContentBoundFile stops at the trailer"));
+  char* data = helper.withTrailer("k1|a\nk2|b\n");
+  uint16_t bytesRead = 0;
+  MockIndexFile file(data, &bytesRead);
+  ContentBoundFile<MockIndexFile> bounded(file);
+  t->verify(bounded.size() == 10, F("size() should be the content's length"));
+  t->verify(bounded.seek(10), F("seek() to the end of the content failed"));
+  t->verify(bounded.available() == 0, F("available() should be 0 at the trailer"));
+  t->verify(bounded.read() == -1, F("read() served a trailer byte"));
+  t->verify(!bounded.seek(11), F("seek() into the trailer should fail"));
+  t->verify(bounded.seek(0) && bounded.read() == 'k', F("read() from the start failed"));
+  free(data);
+}
+
+void testContentBoundFile_shorterThanTrailer(TestInvocation* t) {
+  t->setName(F("ContentBoundFile over a file shorter than a trailer is empty"));
+  uint16_t bytesRead = 0;
+  MockIndexFile file("abc", &bytesRead);
+  ContentBoundFile<MockIndexFile> bounded(file);
+  t->verify(bounded.size() == 0, F("size() should be 0"));
+  t->verify(bounded.read() == -1, F("read() should return -1"));
+}
+
+void testLoad_rejectsDamagedFile(TestInvocation* t) {
+  t->setName(F("load() fails on a file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
+  ts.onLoadData[5] = 'c';
+  StreamableDTO dto;
+  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a damaged file should fail"));
+}
+
+void testLoad_rejectsFileWithoutTrailer(TestInvocation* t) {
+  t->setName(F("load() fails on a file without a checksum"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = strdup(F("foo=bar\nbaz=qux\n"));
+  StreamableDTO dto;
+  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a file without a trailer should fail"));
+}
+
+void testSave_writesTrailer(TestInvocation* t) {
+  t->setName(F("save() ends the file with its checksum"));
+  MockSdFat::TestState ts;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsReturn[0] = false; // /TESTROOT/writeMe.dat exists?
+  ts.onExistsReturn[1] = true;  // /TESTROOT exists?
+  ts.onIsDirectoryReturn = true; // /TESTROOT is a dir
+  StreamableDTO dto;
+  dto.put("def", "ghi");
+  t->verify(sdStorage->save(&ts, F("writeMe.dat"), &dto), F("Save failed"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("def=ghi\n")), F("Unexpected data written"));
+}
+
+void testBeginTxn_writesTrailer(TestInvocation* t) {
+  t->setName(F("A transaction file ends with its checksum"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn != nullptr, F("beginTxn failed"));
+  t->verify(helper.endsWithValidTrailer(ts.writeTxnDataCaptor.get()), F("the transaction file has no valid trailer"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testSimpleRead_rejectsDamagedFile(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
+  ts.onReadTextData[0] = 'X';
+  // Room for the trailer too, so only the check can fail the read
+  char buffer[32] = "stale";
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a damaged file should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+}
+
+void testSeqCurrent_damagedSequenceCallsErrFunction(TestInvocation* t) {
+  t->setName(F("Sequence current() - a damaged file calls errFunction"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // mySeq.seq exists
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
+  ts.onLoadData[2] = '5';
+  errThrown = false;
+  t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), &ts) == 0, F("Expected 0"));
+  t->verify(errThrown, F("Expected errFunction to be invoked"));
+}
+
+void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
+  t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onLoadData = oneChangeCommitData();
+  ts.onLoadData[1] = 'X';
+  ts.onChainSharingReturns[0] = sdstorage::ChainSharing::SEPARATE; // 0.txn and 0.CMT
+  ts.chainSharingReturnsCount = 1;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!helper.finishCommit(sdStorage, "0.CMT", &ts), F("the work dir shouldn't be clean"));
+  t->verify(ts.renameNewCaptor == nullptr, F("nothing should have been renamed"));
+  t->verify(!contains(ts.removeCaptor, F("0.cmt")), F("the commit file was removed"));
+}
+
+void testIdxUpsert_writesTrailer(TestInvocation* t) {
+  t->setName(F("Index upsert ends the rewritten index with its checksum"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
+  ts.onRenameReturn = true;     // scratch file swapped into place as the staged tmp file
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  IndexEntry entry(F("gum"), F("2"));
+  t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry, txn), F("Upsert failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("ear=6\nfan=1\ngum=2\n")),
+        F("Unexpected index written"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testIdxUpsert_rejectsDamagedIndex(TestInvocation* t) {
+  t->setName(F("Index upsert fails on a damaged index, aborting its implicit transaction"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  IndexEntry entry(F("gum"), F("2"));
+  t->verify(!sdStorage->idxUpsert(&ts, Index(F("myIndex")), &entry), F("Upsert of a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("Nothing should have been renamed"));
+  t->verify(endsWith(ts.removeCaptor, F(".txn")), F("The implicit transaction wasn't aborted"));
+}
+
+void testIdxUpsert_damagedIndexInTxnFails(TestInvocation* t) {
+  t->setName(F("Index upsert in a transaction fails on a damaged index, keeping the staged copy"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // idxUpsert: readSource (original) exists -> stage+swap path
+  ts.onRenameReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  IndexEntry entry(F("egg"), F("2"));
+  t->verify(!sdStorage->idxUpsert(&ts, myIdx, &entry, txn), F("Upsert of a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("The scratch copy shouldn't have replaced the staged one"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testIdxLookup_ignoresTrailerLine(TestInvocation* t) {
+  t->setName(F("Index lookup never finds the checksum trailer as a key"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  // "!" sorts before "#", so a scan for the trailer's key reaches the trailer
+  ts.onReadIdxData = helper.withTrailer(F("!a=3\n"));
+  // The trailer's line, "#" and its hex digits, as a key
+  char key[FileChecksum::TRAILER_LENGTH];
+  strncpy(key, ts.onReadIdxData + strlen("!a=3\n") + 1, FileChecksum::TRAILER_LENGTH - 2);
+  key[FileChecksum::TRAILER_LENGTH - 2] = '\0';
+  Index myIdx(F("myIndex"));
+  t->verify(!sdStorage->idxHasKey(myIdx, key, &ts), F("The trailer was found as a key"));
+  t->verify(sdStorage->idxHasKey(myIdx, F("!a"), &ts), F("!a should have been found"));
+}
+
+void testIdxRemove_rejectsDamagedIndex(TestInvocation* t) {
+  t->setName(F("Index remove in a transaction fails on a damaged index"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // idxRemove: readSource (original) exists
+  ts.onRenameReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  t->verify(!sdStorage->idxRemove(&ts, myIdx, F("fan"), txn), F("Remove from a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("The scratch copy shouldn't have replaced the staged one"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testIdxRename_rejectsDamagedIndex(TestInvocation* t) {
+  t->setName(F("Index rename in a transaction fails on a damaged index"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // _idxScan's own exists() check on readSource
+  ts.onRenameReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  t->verify(!sdStorage->idxRename(&ts, myIdx, F("fan"), F("gum"), txn), F("Rename in a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("The scratch copy shouldn't have replaced the staged one"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testSave_failedWriteAborts(TestInvocation* t) {
+  t->setName(F("save() whose write fails aborts its implicit transaction"));
+  MockSdFat::TestState ts;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsReturn[0] = false; // /TESTROOT/writeMe.dat exists?
+  ts.onExistsReturn[1] = true;  // /TESTROOT exists?
+  ts.onIsDirectoryReturn = true; // /TESTROOT is a dir
+  ts.onWriteFileFails = true;
+  StreamableDTO dto;
+  dto.put("def", "ghi");
+  t->verify(!sdStorage->save(&ts, F("writeMe.dat"), &dto), F("save() should fail"));
+  // Aborting removes the .txn and releases the lock; otherwise the next
+  // save() of writeMe.dat waits on the lock forever
+  t->verify(endsWith(ts.removeCaptor, F(".txn")), F("The implicit transaction wasn't aborted"));
+}
+
+void testChecksum_elevenByteFileThatIsntATrailer(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file a trailer long that isn't one"));
+  char buffer[32];
+  t->verify(!readChecked("0123456789\n", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
 }
 
 #endif

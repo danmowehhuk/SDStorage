@@ -129,8 +129,9 @@ bool SDStorage::save(void* testState, const char* filename, StreamableDTO* dto, 
     if (!_storageProvider._writeToStream(tmpFilename, dto, testState)) break;
     result = true;
   } while (false);
-  if (result && implicitTx) {
-    result = commitTxn(txn, testState);
+  if (implicitTx) {
+    // Commits, or aborts a failed write so its lock doesn't hang the next save
+    result = _txnManager->finalizeTxn(txn, true, result, testState);
   }
   return result;
 }

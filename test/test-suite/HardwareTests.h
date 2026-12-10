@@ -14,6 +14,7 @@
 #include <SDStorage.h>
 #include <StreamableDTO.h>
 #include <TestTool.h>
+#include <sdstorage/FileChecksum.h>
 #include "SDStorageTestHelper.h"
 
 bool cardExists(const char* path);
@@ -59,12 +60,59 @@ bool cardWrite(const char* path, const char* text) {
   return cardWriteEnd() && success;
 }
 
-// Writes content to path, replacing the file
+// Write a file as SDStorage does, ending with its checksum trailer:
+// checkedWriteBegin(), checkedWriteChunk() for each piece, then
+// checkedWriteEnd().
+uint32_t checkedCrc = FileChecksum::INITIAL;
+
+bool checkedWriteBegin(const char* path) {
+  checkedCrc = FileChecksum::INITIAL;
+  return cardWriteBegin(path);
+}
+
+bool checkedWriteChunk(const char* text) {
+  for (const char* p = text; *p; p++) {
+    FileChecksum::update(&checkedCrc, (uint8_t)*p);
+  }
+  return cardWriteChunk(text);
+}
+
+bool checkedWriteEnd() {
+  char trailer[FileChecksum::TRAILER_LENGTH + 1];
+  FileChecksum::formatTrailer(checkedCrc, trailer);
+  bool written = cardWriteChunk(trailer);
+  return cardWriteEnd() && written;
+}
+
+bool cardWriteChecked(const char* path, const char* text) {
+  bool written = checkedWriteBegin(path);
+  written = written && checkedWriteChunk(text);
+  return checkedWriteEnd() && written;
+}
+
+// Whether the file at path holds content followed by its valid trailer.
+bool cardHoldsChecked(const char* path, const char* content) {
+  char actual[64];
+  char expected[64];
+  uint32_t crc = FileChecksum::INITIAL;
+  for (const char* p = content; *p; p++) {
+    FileChecksum::update(&crc, (uint8_t)*p);
+  }
+  bool fits = strlen(content) + FileChecksum::TRAILER_LENGTH < sizeof(expected);
+  if (fits) {
+    strcpy(expected, content);
+    FileChecksum::formatTrailer(crc, expected + strlen(content));
+  }
+  return fits && cardRead(path, actual, sizeof(actual)) && strcmp(actual, expected) == 0;
+}
+
+// Writes content to path with its trailer, as SDStorage writes it,
+// replacing the file
 bool writeCardFile(const char* path, const FlashStr* content) {
   char text[48];
   strncpy_P(text, reinterpret_cast<const char*>(content), sizeof(text) - 1);
   text[sizeof(text) - 1] = '\0';
-  return cardWrite(path, text);
+  return cardWriteChecked(path, text);
 }
 
 void testBegin(TestInvocation* t) {
@@ -114,6 +162,7 @@ void testSaveLoadErase(TestInvocation* t) {
   if (!t->passed()) return;
   t->verify(sdStorage.exists(F("file1.dat")), F("saved file not found"));
   if (!t->passed()) return;
+  t->verify(cardHoldsChecked("/TESTROOT/file1.dat", "abc=def\n"), F("file1.dat on the card isn't its content and trailer"));
 
   StreamableDTO dtoOut;
   t->verify(sdStorage.load(F("file1.dat"), &dtoOut), F("load failed"));
@@ -205,7 +254,7 @@ void testIndexUpsertLookupRemove(TestInvocation* t) {
   cardRemove("/TESTROOT/~IDX/idx1.idx");
 
   Index myIdx(F("idx1"));
-  // First upsert creates the index file (_writeIndexLine); second
+  // First upsert creates the index file (_writeNewIndex); second
   // upsert appends a new key to an existing index (_updateIndex).
   IndexEntry entry1(F("abc"), F("def"));
   t->verify(sdStorage.idxUpsert(myIdx, &entry1), F("first upsert failed"));
@@ -239,9 +288,10 @@ void verifyIdx6WriteFails(TestInvocation* t, const FlashStr* lines, bool (*write
   t->verify(writeCardFile(IDX6_PATH, lines), F("writing the index failed"));
   if (!t->passed()) return;
   t->verify(!write(Index(F("idx6"))), F("the write should have failed"));
-  char after[48];
-  t->verify(cardRead(IDX6_PATH, after, sizeof(after)), F("reading the index failed"));
-  t->verifyEqual(after, lines, F("the index changed"));
+  char expected[48];
+  strncpy_P(expected, reinterpret_cast<const char*>(lines), sizeof(expected) - 1);
+  expected[sizeof(expected) - 1] = '\0';
+  t->verify(cardHoldsChecked(IDX6_PATH, expected), F("the index changed"));
   cardRemove(IDX6_PATH);
 }
 
@@ -289,30 +339,28 @@ void testTransaction_writeAfterFailedRename(TestInvocation* t) {
   t->verify(sdStorage.commitTxn(txn), F("commitTxn failed"));
   if (!t->passed()) return;
 
-  char after[48];
-  t->verify(cardRead(IDX6_PATH, after, sizeof(after)), F("reading the index failed"));
-  t->verifyEqual(after, F("ear=3\negg=45\nfan=1\ngum=7\n"), F("the committed index is wrong"));
+  t->verify(cardHoldsChecked(IDX6_PATH, "ear=3\negg=45\nfan=1\ngum=7\n"), F("the committed index is wrong"));
   cardRemove(IDX6_PATH);
 }
 
 // An index of the keys key000 to key199, in lines "keyNNN=NNN" (11 bytes
-// each, 2200 in all), written straight to the card. It's large enough that
-// lookups search it before scanning.
+// each, 2200 in all, then the trailer), written straight to the card. It's
+// large enough that lookups search it before scanning.
 const uint16_t LARGE_INDEX_KEYS = 200;
 
 void testIdx_largeIndex(TestInvocation* t) {
   t->setName(F("Index lookups and prefix search in a large index"));
   t->verify(beginSuccess, F("SKIPPED"));
   if (!t->passed()) return;
-  t->verify(cardWriteBegin("/TESTROOT/~IDX/idx5.idx"), F("opening the index failed"));
+  t->verify(checkedWriteBegin("/TESTROOT/~IDX/idx5.idx"), F("opening the index failed"));
   if (!t->passed()) return;
   char line[12]; // Enough for "key199=199\n" + null terminator
   bool allWritten = true;
   for (uint16_t i = 0; i < LARGE_INDEX_KEYS; i++) {
     snprintf_P(line, sizeof(line), PSTR("key%03u=%03u\n"), i, i);
-    allWritten &= cardWriteChunk(line);
+    allWritten &= checkedWriteChunk(line);
   }
-  allWritten &= cardWriteEnd();
+  allWritten &= checkedWriteEnd();
   t->verify(allWritten, F("writing the index failed"));
   if (!t->passed()) return;
 
@@ -754,7 +802,7 @@ bool writeTxn(Transaction* txn, const char* fname) {
   char line[64];
   static const char fmt[] PROGMEM = "%s=%s\n";
   snprintf_P(line, 64, fmt, fname, helper.getTmpFilename(txn, fname));
-  return cardWrite(filename, line);
+  return cardWriteChecked(filename, line);
 }
 
 void testFsck(TestInvocation* t) {
@@ -838,12 +886,12 @@ bool writeTxnFiles(Transaction* txn, const char* fname1, const char* fname2) {
   helper.getTxnFilename(txn, filename, 64);
   char line[64];
   static const char fmt[] PROGMEM = "%s=%s\n";
-  bool written = cardWriteBegin(filename);
+  bool written = checkedWriteBegin(filename);
   snprintf_P(line, 64, fmt, fname1, helper.getTmpFilename(txn, fname1));
-  written = written && cardWriteChunk(line);
+  written = written && checkedWriteChunk(line);
   snprintf_P(line, 64, fmt, fname2, helper.getTmpFilename(txn, fname2));
-  written = written && cardWriteChunk(line);
-  return cardWriteEnd() && written;
+  written = written && checkedWriteChunk(line);
+  return checkedWriteEnd() && written;
 }
 
 bool recoveryIs(SDStorage::RecoveryResult expected) {
@@ -979,6 +1027,48 @@ void testFsck_unappliableEntryIsLost(TestInvocation* t) {
   t->verifyEqual(text, F("a=1\n"), F("applied.dat is wrong"));
   t->verify(cardDirEmpty(WORK_DIR), F("~WORK not empty after recovery"));
   cardRemove(applied);
+}
+
+void testFsck_damagedCommitFileMovesWorkDir(TestInvocation* t) {
+  t->setName(F("begin() applies nothing from a damaged commit file and moves ~WORK into ~LOST"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  const char* named = "/TESTROOT/dmgc.dat";
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardWrite(named, "d=0\n"), F("writing dmgc.dat failed"));
+  Transaction* txn = helper.newTransaction(&sdStorage);
+  helper.addToTxn(txn, named);
+  helper.commit(txn);
+  char commitPath[64];
+  helper.getTxnFilename(txn, commitPath, sizeof(commitPath));
+  char line[64];
+  static const char fmt[] PROGMEM = "%s=%s\n";
+  snprintf_P(line, sizeof(line), fmt, named, helper.getTmpFilename(txn, named));
+  // The line intact and its trailer changed, as card damage after the commit
+  // file was written leaves it: without the check, the commit would apply.
+  uint32_t crc = FileChecksum::INITIAL;
+  for (const char* p = line; *p; p++) {
+    FileChecksum::update(&crc, (uint8_t)*p);
+  }
+  char trailer[FileChecksum::TRAILER_LENGTH + 1];
+  FileChecksum::formatTrailer(crc, trailer);
+  trailer[2] = trailer[2] == '0' ? '1' : '0';
+  bool written = cardWriteBegin(commitPath);
+  written = cardWriteChunk(line) && written;
+  written = cardWriteChunk(trailer) && written;
+  t->verify(cardWriteEnd() && written, F("writing the commit file failed"));
+  t->verify(cardWrite(helper.getTmpFilename(txn, named), "d=1\n"), F("writing the tmp file failed"));
+  delete txn;
+  if (!t->passed()) return;
+
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::MOVED_WORK_DIR), F("expected MOVED_WORK_DIR"));
+  char text[16];
+  t->verify(cardRead(named, text, sizeof(text)), F("reading dmgc.dat failed"));
+  t->verifyEqual(text, F("d=0\n"), F("dmgc.dat changed"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK should exist and be empty"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+  cardRemove(named);
 }
 
 void testPurge_keepsLostDir(TestInvocation* t) {

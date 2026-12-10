@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #endif
 #include <Sequence.h>
+#include <sdstorage/FileChecksum.h>
 #include <sdstorage/FileHelper.h>
 #include <sdstorage/IndexHelpers.h>
 #include <sdstorage/Strings.h>
@@ -16,6 +17,50 @@ using namespace SDStorageStrings;
 class SDStorageTestHelper {
 
   public:
+    // A malloc'd copy of text with a valid checksum trailer, as SDStorage
+    // writes files. The caller frees it.
+    char* withTrailer(const char* text) {
+      size_t length = strlen(text);
+      char* data = (char*)malloc(length + FileChecksum::TRAILER_LENGTH + 1);
+      if (data) {
+        uint32_t crc = FileChecksum::INITIAL;
+        for (size_t i = 0; i < length; i++) {
+          FileChecksum::update(&crc, (uint8_t)text[i]);
+        }
+        strcpy(data, text);
+        FileChecksum::formatTrailer(crc, data + length);
+      }
+      return data;
+    };
+    char* withTrailer(const FlashStr* text) {
+      char* ramText = strdup(text);
+      char* data = ramText ? withTrailer(ramText) : nullptr;
+      free(ramText);
+      return data;
+    };
+    // Whether data is expectedContent followed by its valid trailer.
+    bool hasValidTrailer(const char* data, const char* expectedContent) {
+      char* expected = withTrailer(expectedContent);
+      bool valid = data && expected && strcmp(data, expected) == 0;
+      free(expected);
+      return valid;
+    };
+    bool hasValidTrailer(const char* data, const FlashStr* expectedContent) {
+      char* expected = strdup(expectedContent);
+      bool valid = expected && hasValidTrailer(data, expected);
+      free(expected);
+      return valid;
+    };
+    // Whether data, whatever its content, ends with a trailer that matches it.
+    bool endsWithValidTrailer(const char* data) {
+      bool valid = false;
+      if (data) {
+        StringStream src(data);
+        ChecksumReader reader(&src);
+        valid = reader.verify();
+      }
+      return valid;
+    };
     // As fsck() builds one from a commit file it finds. The caller deletes it.
     Transaction* txnFromFile(SDStorage* sdStorage, const char* txnFilename) {
       return new Transaction(&sdStorage->_fileHelper, txnFilename);

@@ -70,6 +70,10 @@ SDStorage never deletes anything in `~LOST`, and `purge()` keeps it.
 
 With SdFat (the Arduino build), SDStorage can't undo every rename a reset cut short. Such a rename can leave a file in `~LOST` sharing its data with a live file. Run a disk check (`chkdsk` or `fsck`) on the card before deleting anything from `~LOST`. The bare-AVR build (`NO_ARDUINO`) undoes them.
 
+**Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()`, a `SimpleSDStorage` read, a sequence read (which calls `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
+
+Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
+
 **Saving a DTO:** Once initialized, saving a DTO to a file with `save(filename, dto)`. For example, using an untyped StreamableDTO or your custom DTO class:
 
 ```cpp
@@ -343,8 +347,8 @@ simple->write(F("ui/theme.txt"), "dark"); // creates the ui directory if it's mi
 
 char buffer[16];
 if (!simple->read(F("setting.txt"), buffer, sizeof(buffer))) {
-    // the file is missing, couldn't be read, or doesn't fit in buffer,
-    // and buffer is left empty
+    // the file is missing, couldn't be read, fails its checksum, or
+    // doesn't fit in buffer, and buffer is left empty
 }
 ```
 
