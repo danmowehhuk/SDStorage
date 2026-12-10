@@ -23,6 +23,7 @@ bool File::open(const char* path, BYTE mode) {
   }
   FRESULT res = f_open(&_fil, path, mode);
   _open = (res == FR_OK);
+  _readError = false;
   return _open;
 }
 
@@ -64,8 +65,15 @@ int File::read() {
   if (!_open || _isDir) return -1;
   uint8_t b;
   UINT actuallyRead;
-  if (f_read(&_fil, &b, 1, &actuallyRead) != FR_OK || actuallyRead == 0) return -1;
-  return b;
+  if (f_read(&_fil, &b, 1, &actuallyRead) != FR_OK) {
+    _readError = true;
+    return -1;
+  }
+  return actuallyRead == 0 ? -1 : b;
+}
+
+bool File::hasReadError() const {
+  return _readError;
 }
 
 size_t File::write(uint8_t byte) {

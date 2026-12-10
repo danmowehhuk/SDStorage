@@ -43,14 +43,15 @@ class SequenceManager {
     bool peekNext(Sequence seq, char* out, SeqToString f, void* testState = nullptr);
     bool next(void* testState, Sequence seq, char* out, SeqToString f, Transaction* txn = nullptr);
 
-    // Loads a sequence's stored value if its file exists. Sets *fileExists
-    // to whether the file was found at all, and *anomalous if it existed
-    // but couldn't be read or parsed to a legitimate (non-zero) value.
-    // next() and init() never persist 0, so an existing file that yields 0
-    // is always corruption or a read failure, never a real stored state.
     // Reads a sequence's file and checks it (see SDStorage::seqCheck()).
     FileStatus check(Sequence seq, void* testState = nullptr);
 
+    // Loads a sequence's stored value if its file exists. Sets *fileExists
+    // to whether the file was found at all, and *anomalous if it existed,
+    // or the card couldn't tell, but it couldn't be read or parsed to a
+    // legitimate (non-zero) value. next() and init() never persist 0, so an
+    // existing file that yields 0 is always corruption or a read failure,
+    // never a real stored state.
     uint64_t loadStoredValue(const char* seqFilename, void* testState, bool* fileExists, bool* anomalous);
 
     // The value next() would store after reading readSource: 1 for a

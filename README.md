@@ -73,7 +73,7 @@ With SdFat (the Arduino build), SDStorage can't undo every rename a reset cut sh
 
 **Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()` (which reports `DAMAGED`), a `SimpleSDStorage` read, a sequence read (which fails, without calling `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
 
-To check one, `idxCheck(idx)` reads the whole index and `seqCheck(seq)` the sequence's file, each returning `OK`, `MISSING`, `DAMAGED` or `UNREADABLE` (as `load()` does). Reading a whole index takes time in proportion to its size, so an app might check its indexes at startup only when `getRecoveryResult()` isn't `NONE`, and its sequences every time.
+To check one, `idxCheck(idx)` reads the whole index and `seqCheck(seq)` the sequence's file, each returning `OK`, `MISSING`, `DAMAGED` or `UNREADABLE` (as `load()` does, except that a sequence file that can't be parsed, or holds `0`, is `DAMAGED`, and a directory where the file should be is `UNREADABLE`). Reading a whole index takes time in proportion to its size, so an app might check its indexes at startup only when `getRecoveryResult()` isn't `NONE`, and its sequences every time.
 
 Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
 
@@ -99,7 +99,7 @@ if (sdStorage.save(filename, &config)) {
 - `MISSING`: there's no such file; the DTO is untouched.
 - `DAMAGED`: its checksum line is missing or doesn't match (see Checksums).
 - `REJECTED`: the file is whole, but the DTO refused it (a different type, a version it no longer reads, or content its `parseLine()` or `afterLoad()` refused).
-- `UNREADABLE`: a bad file name, or the card couldn't open the file.
+- `UNREADABLE`: a bad file name, a directory, or a card error while reading the file.
 
 ```cpp
 StreamableDTO configCopy;
@@ -252,7 +252,7 @@ if (sdStorage.seqInit(importedSeq, 1000)) {
 }
 ```
 
-The initial value must be `1` or greater — like every other `0`-returning failure, passing `0` invokes `errFunction` and returns `false`, since `0` is reserved throughout this API to mean "never initialized."
+The initial value must be `1` or greater — passing `0` invokes `errFunction` and returns `false`, since `0` is reserved throughout this API to mean "never initialized."
 
 **Converting to a String:** If you need the sequence's value as a filename-safe string rather than a raw integer, pass a conversion function shaped like `bool (*)(uint64_t value, char* out)`:
 
@@ -280,8 +280,11 @@ The buffer must be sized by the caller for whatever the conversion function need
 Transaction* txn = sdStorage.beginTxn(mySeq, "somefile.dat");
 if (txn) {
     uint64_t id = sdStorage.seqNext(mySeq, txn);
-    sdStorage.save("somefile.dat", &someDto, txn);
-    sdStorage.commitTxn(txn);
+    if (id != 0 && sdStorage.save("somefile.dat", &someDto, txn)) {
+        sdStorage.commitTxn(txn);
+    } else {
+        sdStorage.abortTxn(txn);  // e.g. a damaged sequence (see seqCheck())
+    }
 }
 ```
 

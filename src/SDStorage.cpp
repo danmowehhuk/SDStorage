@@ -459,6 +459,10 @@ bool SDStorage::removeWorkDirIfMovedInto(const char* name, bool isDir, void* cap
         ? sp._getChainSharing(workDir, lostPath, c->testState) : sdstorage::ChainSharing::UNKNOWN;
     if (sharing == sdstorage::ChainSharing::SHARED) {
       c->clean = sp._removeEntryOnly(workDir, c->testState) && s->createWorkingDirs(c->testState);
+      if (c->clean) {
+        // The move started on an earlier boot, which never got to report it
+        s->noteRecovery(RecoveryResult::MOVED_WORK_DIR);
+      }
       more = false;
     } else if (sharing == sdstorage::ChainSharing::UNKNOWN) {
       c->clean = false;

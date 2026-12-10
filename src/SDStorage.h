@@ -133,8 +133,8 @@ class SDStorage {
     //   txn            - the transaction to read through, or nullptr
     // Returns OK, MISSING, DAMAGED (its checksum line is missing or wrong),
     // REJECTED (it's whole but the DTO refused it) or UNREADABLE (a bad name,
-    // or a card error; with SdFat a card error while finding the file reads
-    // as MISSING).
+    // a directory, or a card error; with SdFat a card error while finding
+    // the file reads as MISSING).
     sdstorage::FileStatus load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false,
                                void* testState = nullptr, Transaction* txn = nullptr);
     sdstorage::FileStatus load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr,

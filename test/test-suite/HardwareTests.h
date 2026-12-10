@@ -496,6 +496,7 @@ void testSeqCheck_onCard(TestInvocation* t) {
   errThrown = false;
   t->verify(sdStorage.seqNext(seq) == 0, F("seqNext of a damaged sequence should fail"));
   t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verify(sdStorage.seqCheck(seq) == sdstorage::FileStatus::DAMAGED, F("the failed seqNext wrote over it"));
   cardRemove("/TESTROOT/~SEQ/chk2.seq");
 }
 
@@ -1033,7 +1034,7 @@ void testFsck_tornWorkDirMove(TestInvocation* t) {
   if (!t->passed()) return;
 
   t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
-  t->verify(recoveryIs(SDStorage::RecoveryResult::NONE), F("expected NONE"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::MOVED_WORK_DIR), F("expected MOVED_WORK_DIR"));
   char text[16];
   t->verify(cardRead("/TESTROOT/~LOST/1/keep.dat", text, sizeof(text)), F("~LOST/1/keep.dat is gone"));
   t->verifyEqual(text, F("k=1\n"), F("~LOST/1/keep.dat is wrong"));

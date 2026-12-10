@@ -2128,9 +2128,12 @@ void testFsck_leftoverTwinIsRemovedAlone(TestInvocation* t) {
   ts.onChainSharingReturn = sdstorage::ChainSharing::SHARED;
   ts.onRemoveEntryOnlyReturn = true;
   ts.onRemoveReturn = true;
+  helper.resetRecoveryResult(sdStorage);
   t->verify(helper.removeLeftover(sdStorage, "A.TMP", &ts), F("the work dir should be clean"));
   t->verifyEqual(ts.removeEntryOnlyCaptor, F("/TESTROOT/~WORK/A.TMP"));
   t->verify(ts.removeCallCount == 0, F("nothing should have been removed with its chain"));
+  t->verify(sdStorage->getRecoveryResult() == SDStorage::RecoveryResult::ROLLED_BACK, F("expected ROLLED_BACK"));
+  helper.resetRecoveryResult(sdStorage);
 }
 
 void testFsck_leftoverOfUnknownSharingIsKept(TestInvocation* t) {
@@ -2164,8 +2167,12 @@ void testFsck_tornMoveFoundBehindAGap(TestInvocation* t) {
   ts.onChainSharingReturns[1] = sdstorage::ChainSharing::SHARED; // ~LOST/5
   ts.chainSharingReturnsCount = 2;
   ts.onRemoveEntryOnlyReturn = true;
+  helper.resetRecoveryResult(sdStorage);
   t->verify(helper.removeTornWorkDirMove(sdStorage, &ts), F("removeTornWorkDirMove failed"));
   t->verifyEqual(ts.removeEntryOnlyCaptor, F("/TESTROOT/~WORK"), F("the work dir's entry wasn't removed"));
+  t->verify(sdStorage->getRecoveryResult() == SDStorage::RecoveryResult::MOVED_WORK_DIR,
+      F("expected MOVED_WORK_DIR"));
+  helper.resetRecoveryResult(sdStorage);
 }
 
 void testFsck_tornMoveCheckFailsWhenItCantTell(TestInvocation* t) {
@@ -2563,6 +2570,72 @@ void testSeqCheck_zeroValueIsDamaged(TestInvocation* t) {
   ts.onExistsReturn[0] = true;
   ts.onLoadData = helper.withTrailer(F("v=0\n"));
   t->verify(sdStorage->seqCheck(Sequence(F("mySeq")), &ts) == FileStatus::DAMAGED, F("expected DAMAGED"));
+}
+
+void testLoad_readErrorIsUnreadable(TestInvocation* t) {
+  t->setName(F("load() reports UNREADABLE when the card fails part way through the file"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = strdup(F("foo=bar\n")); // cut short by the error, no checksum line
+  ts.onReadError = true;
+  StreamableDTO dto;
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testIdxCheck_readErrorIsUnreadable(TestInvocation* t) {
+  t->setName(F("idxCheck() reports UNREADABLE when the card fails part way through the index"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;
+  ts.onReadIdxData = strdup(F("ear=6\n"));
+  ts.onReadError = true;
+  t->verify(sdStorage->idxCheck(Index(F("myIndex")), &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testIdxCheck_cardErrorFindingFileIsUnreadable(TestInvocation* t) {
+  t->setName(F("idxCheck() reports UNREADABLE when the card fails while finding the index"));
+  MockSdFat::TestState ts;
+  ts.onFindFileFails = true;
+  t->verify(sdStorage->idxCheck(Index(F("myIndex")), &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testSeqCheck_cardErrorFindingFileIsUnreadable(TestInvocation* t) {
+  t->setName(F("seqCheck() reports UNREADABLE when the card fails while finding the sequence"));
+  MockSdFat::TestState ts;
+  ts.onFindFileFails = true;
+  t->verify(sdStorage->seqCheck(Sequence(F("mySeq")), &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testSeqCheck_readErrorIsUnreadable(TestInvocation* t) {
+  t->setName(F("seqCheck() reports UNREADABLE when the card fails part way through the sequence"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;
+  ts.onLoadData = strdup(F("v=4"));
+  ts.onReadError = true;
+  t->verify(sdStorage->seqCheck(Sequence(F("mySeq")), &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testSeqNext_cardErrorFindingFileFails(TestInvocation* t) {
+  t->setName(F("Sequence next() fails, writing nothing, when the card fails while finding the file"));
+  MockSdFat::TestState ts;
+  ts.onFindFileFails = true;
+  ts.onExistsReturn[0] = false; // a stat that failed, read as "not written yet"
+  ts.onExistsReturn[1] = true;  // the stat in beginTxn finds the file
+  ts.onExistsReturn[2] = false; // cardSeq's tmp file doesn't exist yet
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  errThrown = false;
+  t->verify(sdStorage->seqNext(&ts, Sequence(F("cardSeq"))) == 0, F("Expected 0, not a restart at 1"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verify(!ts.writeDataCaptor.get() || strlen(ts.writeDataCaptor.get()) == 0, F("Should not have written anything"));
+}
+
+void testSeqCurrent_cardErrorFindingFileFails(TestInvocation* t) {
+  t->setName(F("Sequence current() fails without errFunction when the card fails while finding the file"));
+  MockSdFat::TestState ts;
+  ts.onFindFileFails = true;
+  errThrown = false;
+  t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), &ts) == 0, F("Expected 0"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
 }
 
 void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {

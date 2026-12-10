@@ -32,16 +32,19 @@ class SequenceValue: public StreamableDTO {
 };
 
 uint64_t SequenceManager::loadStoredValue(const char* seqFilename, void* testState, bool* fileExists, bool* anomalous) {
-  *fileExists = false;
-  *anomalous = false;
-  if (!_storageProvider->_exists(seqFilename, testState)) return 0;
-  *fileExists = true;
-  SequenceValue val;
-  if (_storageProvider->_loadFromStream(seqFilename, &val, testState) != FileStatus::OK || val.value == 0) {
-    *anomalous = true;
-    return 0;
+  FileStatus found = _storageProvider->_findFile(seqFilename, testState);
+  *fileExists = found == FileStatus::OK;
+  // A card error says nothing about whether the sequence was ever written,
+  // so it never reads as a new one
+  *anomalous = found == FileStatus::UNREADABLE;
+  uint64_t value = 0;
+  if (*fileExists) {
+    SequenceValue val;
+    *anomalous = _storageProvider->_loadFromStream(seqFilename, &val, testState) != FileStatus::OK
+        || val.value == 0;
+    value = *anomalous ? 0 : val.value;
   }
-  return val.value;
+  return value;
 }
 
 FileStatus SequenceManager::check(Sequence seq, void* testState) {
@@ -66,7 +69,7 @@ uint64_t SequenceManager::current(Sequence seq, void* testState) {
 
   bool fileExists = false, anomalous = false;
   uint64_t value = loadStoredValue(seqFilename, testState, &fileExists, &anomalous);
-  if (!fileExists) {
+  if (!fileExists && !anomalous) {
     // Reading a sequence before seqNext()/init() has ever written it is a
     // usage error, not a legitimate "starts at 0" state - only next()'s own
     // bootstrap path (below) is allowed to treat a missing file as 0.
@@ -82,15 +85,18 @@ uint64_t SequenceManager::followingValue(const char* readSource, void* testState
   // 1) - only an existing-but-unreadable/corrupt file is an error here.
   bool fileExists = false, anomalous = false;
   uint64_t curr = loadStoredValue(readSource, testState, &fileExists, &anomalous);
-  if (anomalous) return 0;
-  if (curr == UINT64_MAX) {
+  uint64_t following = 0;
+  if (anomalous) {
+    // Fails without errFunction: the app can check and rebuild it
+  } else if (curr == UINT64_MAX) {
     // Incrementing would wrap to 0, risking a collision with the sequence's
     // initial value. Let the caller's errFunction decide how to handle this
     // rather than hanging or silently wrapping.
     if (_errFunction != nullptr) _errFunction();
-    return 0;
+  } else {
+    following = curr + 1;
   }
-  return curr + 1;
+  return following;
 }
 
 uint64_t SequenceManager::peekNext(Sequence seq, void* testState) {
@@ -175,7 +181,7 @@ bool SequenceManager::init(void* testState, Sequence seq, uint64_t initialValue,
 bool SequenceManager::current(Sequence seq, char* out, SeqToString f, void* testState) {
   if (!out || !f) return false;
   uint64_t val = current(seq, testState);
-  if (val == 0) return false; // current() already invoked errFunction on failure
+  if (val == 0) return false;
   return f(val, out);
 }
 

@@ -126,6 +126,8 @@ class MockSdFat {
       bool onFindFileFails = false;
       // Makes readIndexFileStream() fail, as opening an index the card can't read does
       bool onReadIdxFails = false;
+      // Makes readFailed() report that reading a file hit a card error
+      bool onReadError = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -187,6 +189,10 @@ class MockSdFat {
         result = ts->onExistsReturn[ts->existsCallCount++];
       }
       return result;
+    };
+
+    bool readFailed(void* testState) {
+      return static_cast<TestState*>(testState)->onReadError;
     };
 
     sdstorage::FileStatus findFile(const char* filename, void* testState) {
