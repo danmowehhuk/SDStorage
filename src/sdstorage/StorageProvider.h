@@ -215,6 +215,9 @@ class StorageProvider {
     // extra probe parses a line, costing about as much as the lines it saves.
     static const uint16_t SEARCH_WINDOW = 256;
 
+    // The bytes _copyFile() reads before it writes them.
+    static const uint8_t COPY_CHUNK_SIZE = 64;
+
     template <typename IndexFile>
     bool _scanIndexFileFrom(IndexFile& file, const char* startKey,
           StreamableManager::FilterFunction filter, void* statePtr);

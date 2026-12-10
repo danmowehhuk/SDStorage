@@ -147,6 +147,7 @@ int main() {
     testFsck_unappliableEntryIsLost,
     testFsck_damagedCommitFileMovesWorkDir,
     testMoveToLost_onCard,
+    testMoveToLost_largeFileIsQuick,
     testListDir_moveToLostWhileListing,
     testPurge_keepsLostDir
   };

@@ -225,6 +225,8 @@ bool StorageProvider::_listDir(const char* dirName, DirEntryFunction f, void* ca
       listed = named;
       more = named && f(name, isDir, capture);
     }
+    // openNext() stops on a read error as it does at the end
+    listed = listed && dir.getError() == 0;
   }
   dir.close();
 #endif
@@ -473,9 +475,20 @@ bool StorageProvider::_copyFile(const char* filename, const char* newFilename, v
   }
 #endif
   bool copied = src && dest;
-  int c;
-  while (copied && (c = src->read()) >= 0) {
-    copied = dest->write(static_cast<uint8_t>(c)) == 1;
+  // A chunk at a time: FatFs's one sector buffer (FF_FS_TINY) and SdFat's
+  // cache swap between the two files each time they alternate
+  uint8_t chunk[COPY_CHUNK_SIZE];
+  bool more = copied;
+  while (more) {
+    uint8_t length = 0;
+    int c = 0;
+    while (length < COPY_CHUNK_SIZE && (c = src->read()) >= 0) {
+      chunk[length++] = static_cast<uint8_t>(c);
+    }
+    for (uint8_t i = 0; copied && i < length; i++) {
+      copied = dest->write(chunk[i]) == 1;
+    }
+    more = copied && c >= 0;
   }
   copied = copied && !_hadReadError(src, testState);
 #if defined(__SDSTORAGE_TEST)

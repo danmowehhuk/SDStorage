@@ -101,7 +101,12 @@ bool reindex(const char* name, bool isDir, void* context) {
         rebuild->ok = sdStorage.idxUpsert(itemIndex, &entry, rebuild->txn);
     } else if (status == sdstorage::FileStatus::DAMAGED) {
         sdStorage.moveToLost(path);
+    } else if (status == sdstorage::FileStatus::UNREADABLE) {
+        // A card error: an index built without this file would hide it
+        rebuild->ok = false;
     }
+    // A REJECTED file stays where it is, out of the index, since it can't
+    // be loaded
     return rebuild->ok;
 }
 
@@ -110,7 +115,11 @@ rebuild.txn = sdStorage.beginTxn(itemIndex);
 if (rebuild.txn) {
     bool rebuilt = sdStorage.idxClear(itemIndex, rebuild.txn)
         && sdStorage.listDir("ITEMS", reindex, &rebuild) && rebuild.ok;
-    rebuilt ? sdStorage.commitTxn(rebuild.txn) : sdStorage.abortTxn(rebuild.txn);
+    if (rebuilt) {
+        rebuilt = sdStorage.commitTxn(rebuild.txn);
+    } else {
+        sdStorage.abortTxn(rebuild.txn);
+    }
 }
 ```
 

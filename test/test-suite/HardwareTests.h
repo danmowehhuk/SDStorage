@@ -1205,6 +1205,27 @@ void testMoveToLost_onCard(TestInvocation* t) {
   helper.removeTree(&sdStorage, LOST_DIR);
 }
 
+void testMoveToLost_largeFileIsQuick(TestInvocation* t) {
+  t->setName(F("moveToLost() copies a 1 KB file in well under a second"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  // 16 lines of 64 bytes
+  bool written = cardWriteBegin("/TESTROOT/BIG.DAT");
+  for (uint8_t i = 0; written && i < 16; i++) {
+    written = cardWriteChunk("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n");
+  }
+  t->verify(cardWriteEnd() && written, F("couldn't write BIG.DAT"));
+  if (!t->passed()) return;
+  uint32_t started = millis();
+  t->verify(sdStorage.moveToLost(F("BIG.DAT")), F("moveToLost failed"));
+  uint32_t elapsed = millis() - started;
+  t->verify(elapsed < 1000, F("moveToLost took a second or more"));
+  t->verify(!cardExists("/TESTROOT/BIG.DAT") && cardExists("/TESTROOT/~LOST/1/BIG.DAT"),
+      F("BIG.DAT should have moved into ~LOST"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
 // Gathers listDir()'s names as "NAME,", moving MVDIR/W2.DAT into ~LOST when
 // it's listed.
 bool gatherAndMoveW2(const char* name, bool isDir, void* context) {
