@@ -30,6 +30,10 @@ class TransactionManager {
 
   private:
     void (*_errFunction)();
+    bool _lostFiles = false;
+    // Set when a commit fails, so no transaction begins until fsck() has
+    // finished or rolled it back.
+    bool _commitUnfinished = false;
     FileHelper* _fileHelper;
     StorageProvider* _storageProvider;
 
@@ -54,7 +58,9 @@ class TransactionManager {
     Transaction* beginTxn(void* testState, sdstorage::Sequence seq, Args... moreFilenames);
 
     /*
-     * Applies the transaction's changes and unlocks the files.
+     * Applies the transaction's changes and unlocks the files. If they can't
+     * all be applied, the card is left for the next begin() to finish, and
+     * beginTxn() returns nullptr until then.
      */
     bool commitTxn(Transaction* txn, void* testState = nullptr);
 
@@ -88,7 +94,44 @@ class TransactionManager {
     // `filename` isn't part of this transaction (mirrors getTmpFilename).
     char* getReadSource(Transaction* txn, const char* filename, void* testState, bool isPmem = false);
     void cleanupTxn(Transaction* txn, void* testState = nullptr);
-    bool applyChanges(Transaction* txn, void* testState = nullptr);
+    // How many times each step of applying a commit is tried, and the wait
+    // between tries: a card can fail an operation once and then succeed.
+    static const uint8_t APPLY_ATTEMPTS = 3;
+    static const uint16_t APPLY_RETRY_DELAY_MS = 50;
+
+    // Applies a committed transaction's changes, retrying each one. Safe to
+    // run again on a commit that was cut short.
+    // Params:
+    //   txn             - the committed transaction
+    //   loseUnappliable - true to make a file whose change can't be applied
+    //                     read as missing (see makeMissing()) and carry on with
+    //                     the others; false to stop at the first change that
+    //                     can't be applied
+    //   testState       - the mock's state, in the test build
+    // Returns true if every change was applied or its file made missing.
+    bool applyChanges(Transaction* txn, bool loseUnappliable, void* testState = nullptr);
+
+    // Whether the last applyChanges() made any file missing.
+    bool didLoseFiles() const { return _lostFiles; }
+
+    // Tries once to apply one change, checking first what an earlier try
+    // left: the change may be done already, or half done.
+    // Params:
+    //   storageProvider - the card
+    //   filename        - the file the change is to
+    //   tmpFilename     - its new content, or the tombstone for a delete
+    //   testState       - the mock's state, in the test build
+    // Returns true if the change is applied.
+    static bool applyChange(StorageProvider* storageProvider, const char* filename,
+                            const char* tmpFilename, void* testState);
+
+    // Makes a file whose change can't be applied read as missing, as
+    // applyChange() does for a change, freeing its chain if it can. A file
+    // that shares its chain with its tmp file, or that might, stays: removing
+    // it could free the new data.
+    // Returns true if the file is missing.
+    static bool makeMissing(StorageProvider* storageProvider, const char* filename,
+                            const char* tmpFilename, void* testState);
     bool finalizeTxn(Transaction* txn, bool autoCommit, bool success, void* testState);
 
     // For passing data in/out of Transaction-related lambda functions
@@ -96,6 +139,8 @@ class TransactionManager {
       StorageProvider* storageProvider;
       void* ts;
       bool success = true;
+      bool loseUnappliable = false;
+      bool lostFiles = false;
       TransactionCapture(StorageProvider* storageProvider, void* testState):
           storageProvider(storageProvider), ts(testState) {};
     };
@@ -103,6 +148,7 @@ class TransactionManager {
     friend class SDStorage;
     friend class IndexManager;
     friend class SequenceManager;
+    friend class SDStorageTestHelper;
 
 };
 
@@ -130,6 +176,12 @@ Transaction* TransactionManager::beginTxn(sdstorage::Sequence seq, Args... moreF
 
 template <typename... Args>
 Transaction* TransactionManager::beginTxn(void* testState, const char* filename, Args... moreFilenames) {
+  if (_commitUnfinished) {
+#if defined(DEBUG)
+    SDStorageHal::println(F("ERROR: TransactionManager::beginTxn - a failed commit awaits begin()"));
+#endif
+    return nullptr;
+  }
   Transaction* txn = new Transaction(_fileHelper);
   bool success = false;
   do {

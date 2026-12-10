@@ -19,6 +19,7 @@ inline void print(int i) { Serial.print(i); }
 inline void println(const char* s) { Serial.println(s); }
 inline void println(const FlashStr* s) { Serial.println(s); }
 inline void println(int i) { Serial.println(i); }
+inline void delay(uint32_t ms) { ::delay(ms); }
 
 #else
 
@@ -28,6 +29,7 @@ inline void print(int i) { BareMetalHAL::Uart0::print(i); }
 inline void println(const char* s) { BareMetalHAL::Uart0::println(s); }
 inline void println(const FlashStr* s) { BareMetalHAL::Uart0::println(s); }
 inline void println(int i) { BareMetalHAL::Uart0::println(i); }
+inline void delay(uint32_t ms) { BareMetalHAL::delay(ms); }
 
 #endif
 

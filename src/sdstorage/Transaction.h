@@ -8,6 +8,8 @@
 
 
 static const char _SDSTORAGE_TXN_TMP_EXTSN[]    PROGMEM = ".tmp";
+// An index update's scratch copy of a tmp file (see IndexManager).
+static const char _SDSTORAGE_TXN_SCRATCH_EXTSN[] PROGMEM = ".tm2";
 static const char _SDSTORAGE_TXN_TX_EXTSN[]     PROGMEM = ".txn";
 static const char _SDSTORAGE_TXN_COMMIT_EXTSN[] PROGMEM = ".cmt";
 

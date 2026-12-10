@@ -10,6 +10,7 @@ static const char _SDSTORAGE_WORK_DIR[]          PROGMEM = "~WORK";
 static const char _SDSTORAGE_IDX_DIR[]           PROGMEM = "~IDX";
 static const char _SDSTORAGE_INDEX_EXTSN[]       PROGMEM = ".idx";
 static const char _SDSTORAGE_SEQ_DIR[]           PROGMEM = "~SEQ";
+static const char _SDSTORAGE_LOST_DIR[]          PROGMEM = "~LOST";
 static const char _SDSTORAGE_SEQ_EXTSN[]         PROGMEM = ".seq";
 
 class FileHelper {
@@ -31,11 +32,13 @@ class FileHelper {
     char* _workDir = nullptr;
     char* _idxDir = nullptr;
     char* _seqDir = nullptr;
+    char* _lostDir = nullptr;
 
     const char* getRootDir() { return _rootDir; };
     const char* getWorkDir() { return _workDir; };
     const char* getIdxDir() { return _idxDir; };
     const char* getSeqDir() { return _seqDir; };
+    const char* getLostDir() { return _lostDir; };
 
     class Filename {
       public:

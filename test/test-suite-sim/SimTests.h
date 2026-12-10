@@ -41,6 +41,13 @@ void before() {
   }
 }
 
+// A failed commit blocks transactions until begin() runs again, so each test
+// ends with one, as a restart would.
+void after() {
+  MockSdFat::TestState ts;
+  sdStorage->begin(&ts);
+}
+
 void testBegin(TestInvocation* t) {
   t->setName(F("SDStorage initialization"));
   t->verify(beginSuccess, F("begin() failed"));
@@ -51,22 +58,52 @@ void testBegin(TestInvocation* t) {
 }
 
 void testPurge(TestInvocation* t) {
-  t->setName(F("purge() removes the root, then recreates it"));
+  t->setName(F("purge() removes everything under the root, then recreates the working dirs"));
   MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~IDX/\n~SEQ/\nA.DAT\n");
   ts.onRemoveTreeReturn = true;
+  ts.onRemoveReturn = true;
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = false;
   t->verify(sdStorage->purge(&ts), F("purge failed"));
-  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT"));
+  t->verify(ts.removeTreeCallCount == 3, F("expected three directories removed"));
+  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT/~SEQ"));
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/A.DAT"));
   t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/~SEQ"));
 }
 
 void testPurge_removeFails(TestInvocation* t) {
-  t->setName(F("purge() fails if the root can't be removed"));
+  t->setName(F("purge() fails if something under the root can't be removed"));
   MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n");
   ts.onRemoveTreeReturn = false;
   t->verify(!sdStorage->purge(&ts), F("purge should fail"));
   t->verify(ts.mkdirCaptor == nullptr, F("nothing should be recreated"));
+}
+
+void testPurge_keepsLostDir(TestInvocation* t) {
+  t->setName(F("purge() keeps ~LOST"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~IDX/\n~LOST/\nA.DAT\n");
+  ts.onRemoveTreeReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = false;
+  t->verify(sdStorage->purge(&ts), F("purge failed"));
+  t->verify(ts.removeTreeCallCount == 2, F("expected only ~WORK and ~IDX removed"));
+  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT/~IDX"));
+}
+
+void testBegin_noRecoveryOnEmptyWorkDir(TestInvocation* t) {
+  t->setName(F("begin() with an empty work dir recovers nothing"));
+  t->verify(beginSuccess, F("begin() failed"));
+  t->verify(sdStorage->getRecoveryResult() == SDStorage::RecoveryResult::NONE,
+      F("expected RecoveryResult::NONE"));
+}
+
+void testGetLostDir(TestInvocation* t) {
+  t->setName(F("The lost-and-found dir is under the root"));
+  t->verifyEqual(helper.getLostDir(sdStorage), F("/TESTROOT/~LOST"));
 }
 
 void testConstructor(TestInvocation* t) {
@@ -380,7 +417,7 @@ void testCommitTransaction_happyPath(TestInvocation* t) {
   ts.onRemoveReturn = true; // .cmt file removed
   t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
   t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat not written"));
-  t->verify(contains(ts.removeCaptor, F(".cmt")) != -1, F(".cmt file should have been last to remove"));
+  t->verify(contains(ts.removeCaptor, F(".cmt")), F(".cmt file should have been last to remove"));
 }
 
 void testCommitTransaction_failure(TestInvocation* t) {
@@ -1726,5 +1763,363 @@ void testIdxPrefixSearch_largeIndexPrefixIsKey(TestInvocation *t) {
   t->verify(!sr.matchResult->next, F("Unexpected extra results"));
 }
 
+
+
+// Collects the names _listDir() reports, as "A|B|", stopping after maxNames.
+struct ListCapture {
+  char names[48] = "";
+  uint8_t count = 0;
+  uint8_t maxNames = 255;
+};
+
+bool captureName(const char* name, bool /*isDir*/, void* capture) {
+  ListCapture* c = static_cast<ListCapture*>(capture);
+  strcat(c->names, name);
+  strcat(c->names, "|");
+  c->count++;
+  return c->count < c->maxNames;
+}
+
+void testListDir_callsForEachName(TestInvocation *t) {
+  t->setName(F("_listDir() reports each name in order"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.TMP\nB.CMT\n");
+  ListCapture capture;
+  t->verify(helper.listDir(sdStorage, "/TESTROOT/~WORK", captureName, &capture, &ts), F("_listDir failed"));
+  t->verifyEqual(capture.names, F("A.TMP|B.CMT|"));
+}
+
+void testListDir_stopsWhenFunctionReturnsFalse(TestInvocation *t) {
+  t->setName(F("_listDir() stops when the function returns false"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.TMP\nB.CMT\n");
+  ListCapture capture;
+  capture.maxNames = 1;
+  t->verify(helper.listDir(sdStorage, "/TESTROOT/~WORK", captureName, &capture, &ts), F("_listDir failed"));
+  t->verifyEqual(capture.names, F("A.TMP|"));
+}
+
+
+
+// Begins a transaction on a new file, as testCommitTransaction_happyPath does.
+Transaction* beginNewFileTxn(MockSdFat::TestState* ts) {
+  ts->onExistsReturn[0] = false; // newFile.dat does not exist (new file)
+  ts->onExistsReturn[1] = true; // /TESTROOT exists
+  ts->onIsDirectoryReturn = true; // /TESTROOT is a directory
+  ts->onExistsReturn[2] = false; // newFile's tmp file does not exist yet
+  return sdStorage->beginTxn(ts, "newFile.dat");
+}
+
+void testApply_retriesAFailedRename(TestInvocation* t) {
+  t->setName(F("Applying a commit retries a rename that fails once"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturns[0] = true; // .txn to .cmt
+  ts.onRenameReturns[1] = false; // tmp to newFile.dat, first try
+  ts.renameReturnsCount = 2;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat not written"));
+}
+
+void testApply_sharedChainRemovesTmpEntryOnly(TestInvocation* t) {
+  t->setName(F("Applying a commit whose rename already happened removes only the tmp entry"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::SHARED;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(contains(ts.removeEntryOnlyCaptor, F("~WORK")), F("the tmp entry wasn't removed"));
+  t->verify(contains(ts.renameNewCaptor, F(".cmt")), F("the tmp file shouldn't have been renamed"));
+  t->verify(ts.removeCallCount == 1, F("only the .cmt file should have been removed"));
+}
+
+void testCommit_failureKeepsCommitFile(TestInvocation* t) {
+  t->setName(F("A commit that fails part way keeps its commit file"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturns[0] = true; // .txn to .cmt
+  ts.renameReturnsCount = 1;
+  ts.onRenameReturn = false; // tmp to newFile.dat never works
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->commitTxn(txn, &ts), F("commitTxn should have failed"));
+  t->verify(errThrown, F("Expected errFunction to be invoked"));
+  t->verify(!contains(ts.removeCaptor, F(".cmt")), F("the .cmt file was removed"));
+}
+
+void testApply_loseUnappliableMakesFileMissing(TestInvocation* t) {
+  t->setName(F("Applying with loseUnappliable makes a file that can't be applied missing"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturn = false;
+  ts.onRemoveReturn = true;
+  t->verify(helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges failed"));
+  t->verify(helper.didLoseFiles(sdStorage), F("didLoseFiles() should be true"));
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat wasn't removed"));
+  delete txn;
+}
+
+void testApply_tombstoneRemoveIsRetried(TestInvocation* t) {
+  t->setName(F("Applying a commit retries a delete that fails once"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // file1.dat exists for txn
+  ts.onExistsReturn[1] = false; // file1's temp file does not exist yet
+  ts.onExistsReturn[2] = true; // file1.dat exists for erase
+  Transaction* txn = sdStorage->beginTxn(&ts, F("file1.dat"));
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage->erase(&ts, F("file1.dat"), txn), F("erase call failed"));
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturns[0] = false; // file1.dat, first try
+  ts.removeReturnsCount = 1;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verify(ts.removeCallCount == 3, F("expected two tries at file1.dat, then the .cmt file"));
+}
+
+
+
+void testApply_unknownSharingRemovesNothing(TestInvocation* t) {
+  t->setName(F("A commit removes nothing when it can't tell whether a rename happened"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::UNKNOWN;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onRemoveEntryOnlyReturn = true;
+  t->verify(!sdStorage->commitTxn(txn, &ts), F("commitTxn should have failed"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been removed"));
+  t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed"));
+}
+
+void testApply_loseRemovesNothingItCantTell(TestInvocation* t) {
+  t->setName(F("Applying with loseUnappliable removes nothing when it can't tell whether a rename happened"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::UNKNOWN;
+  ts.onRemoveReturn = true;
+  ts.onRemoveEntryOnlyReturn = true;
+  t->verify(!helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges should have failed"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been removed"));
+  t->verify(!helper.didLoseFiles(sdStorage), F("didLoseFiles() should be false"));
+  delete txn;
+}
+
+void testApply_loseKeepsAFileSharingItsChain(TestInvocation* t) {
+  t->setName(F("Applying with loseUnappliable keeps a file that shares its tmp file's chain"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::SHARED;
+  ts.onRemoveEntryOnlyReturn = false; // as on SdFat
+  ts.onRemoveReturn = true;
+  t->verify(!helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges should have failed"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been removed"));
+  delete txn;
+}
+
+void testApply_loseGoesOnToTheNextFile(TestInvocation* t) {
+  t->setName(F("Applying with loseUnappliable goes on past a file it can't make missing"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // file1.dat exists
+  ts.onExistsReturn[1] = false; // file1's tmp file does not exist yet
+  ts.onExistsReturn[2] = true; // file2.dat exists
+  ts.onExistsReturn[3] = false; // file2's tmp file does not exist yet
+  Transaction* txn = sdStorage->beginTxn(&ts, F("file1.dat"), F("file2.dat"));
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  // Whichever file comes first can't be removed: not on any try, nor to make it missing
+  for (uint8_t i = 0; i < 4; i++) {
+    ts.onRemoveReturns[i] = false;
+  }
+  ts.removeReturnsCount = 4;
+  ts.onRemoveReturn = true;
+  ts.onRenameReturn = true;
+  t->verify(!helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges should report the first file unapplied"));
+  t->verify(ts.renameCallCount == 1, F("the second file wasn't applied"));
+  delete txn;
+}
+
+void testApply_unremovableTombstoneIsntLost(TestInvocation* t) {
+  t->setName(F("A delete finished by removing only the entry doesn't count as a lost file"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // file1.dat exists for txn
+  ts.onExistsReturn[1] = false; // file1's temp file does not exist yet
+  ts.onExistsReturn[2] = true; // file1.dat exists for erase
+  Transaction* txn = sdStorage->beginTxn(&ts, F("file1.dat"));
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage->erase(&ts, F("file1.dat"), txn), F("erase call failed"));
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRemoveReturn = false;
+  ts.onRemoveEntryOnlyReturn = true;
+  t->verify(helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges failed"));
+  t->verify(!helper.didLoseFiles(sdStorage), F("didLoseFiles() should be false"));
+  delete txn;
+}
+
+void testCommit_failureBlocksNewTxnsUntilBegin(TestInvocation* t) {
+  t->setName(F("After a commit fails, no transaction begins until begin() runs again"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturns[0] = true; // .txn to .cmt
+  ts.renameReturnsCount = 1;
+  ts.onRenameReturn = false; // tmp to newFile.dat never works
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->commitTxn(txn, &ts), F("commitTxn should have failed"));
+  MockSdFat::TestState blockedTs;
+  Transaction* blocked = beginNewFileTxn(&blockedTs);
+  t->verify(blocked == nullptr, F("a transaction began before begin() ran again"));
+  delete blocked;
+  MockSdFat::TestState recoveryTs;
+  t->verify(sdStorage->begin(&recoveryTs), F("begin() failed"));
+  MockSdFat::TestState afterTs;
+  Transaction* after = beginNewFileTxn(&afterTs);
+  t->verify(after != nullptr, F("no transaction began after begin()"));
+  delete after;
+}
+
+// A commit file naming one change: newFile.dat from 1.tmp.
+char* oneChangeCommitData() {
+  return strdup("/TESTROOT/newFile.dat=/TESTROOT/~WORK/1.tmp\n");
+}
+
+void testFsck_txnTwinOfCommitIsRemovedAlone(TestInvocation* t) {
+  t->setName(F("fsck() removes only the entry of a .txn sharing its commit file's chain"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onLoadData = oneChangeCommitData();
+  ts.onChainSharingReturns[0] = sdstorage::ChainSharing::SHARED; // 0.txn and 0.CMT
+  ts.chainSharingReturnsCount = 1;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(helper.finishCommit(sdStorage, "0.CMT", &ts), F("the work dir should be clean"));
+  t->verifyEqual(ts.removeEntryOnlyCaptor, F("/TESTROOT/~WORK/0.txn"), F("the .txn entry wasn't removed alone"));
+  t->verify(contains(ts.removeCaptor, F("0.cmt")), F("the commit file wasn't removed"));
+}
+
+void testFsck_unknownTxnTwinKeepsCommitFile(TestInvocation* t) {
+  t->setName(F("fsck() keeps a commit file when it can't tell whether its .txn shares the chain"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onLoadData = oneChangeCommitData();
+  ts.onChainSharingReturns[0] = sdstorage::ChainSharing::UNKNOWN; // 0.txn and 0.CMT
+  ts.chainSharingReturnsCount = 1;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!helper.finishCommit(sdStorage, "0.CMT", &ts), F("the work dir shouldn't be clean"));
+  t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed alone"));
+  t->verify(!contains(ts.removeCaptor, F("0.cmt")), F("the commit file was removed"));
+}
+
+void testFsck_leftoverTwinIsRemovedAlone(TestInvocation* t) {
+  t->setName(F("fsck() removes only the entry of a tmp file sharing its scratch copy's chain"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::SHARED;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(helper.removeLeftover(sdStorage, "A.TMP", &ts), F("the work dir should be clean"));
+  t->verifyEqual(ts.removeEntryOnlyCaptor, F("/TESTROOT/~WORK/A.TMP"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been removed with its chain"));
+}
+
+void testFsck_leftoverOfUnknownSharingIsKept(TestInvocation* t) {
+  t->setName(F("fsck() keeps a tmp file when it can't tell whether it shares a chain"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onChainSharingReturn = sdstorage::ChainSharing::UNKNOWN;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!helper.removeLeftover(sdStorage, "A.TMP", &ts), F("the work dir shouldn't be clean"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been removed"));
+  t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed"));
+}
+
+void testFsck_leftoverCommitFileIsKept(TestInvocation* t) {
+  t->setName(F("fsck() never removes a commit file as a leftover"));
+  MockSdFat::TestState ts;
+  ts.onRemoveReturn = true;
+  t->verify(!helper.removeLeftover(sdStorage, "0.CMT", &ts), F("the work dir shouldn't be clean"));
+  t->verify(ts.removeCallCount == 0, F("the commit file was removed"));
+}
+
+void testFsck_tornMoveFoundBehindAGap(TestInvocation* t) {
+  t->setName(F("fsck() finds a torn move into any ~LOST dir, not just the last"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onListDirNames = strdup("2/\n5/\n");
+  ts.onChainSharingReturns[0] = sdstorage::ChainSharing::SEPARATE; // ~LOST/2
+  ts.onChainSharingReturns[1] = sdstorage::ChainSharing::SHARED; // ~LOST/5
+  ts.chainSharingReturnsCount = 2;
+  ts.onRemoveEntryOnlyReturn = true;
+  t->verify(helper.removeTornWorkDirMove(sdStorage, &ts), F("removeTornWorkDirMove failed"));
+  t->verifyEqual(ts.removeEntryOnlyCaptor, F("/TESTROOT/~WORK"), F("the work dir's entry wasn't removed"));
+}
+
+void testFsck_tornMoveCheckFailsWhenItCantTell(TestInvocation* t) {
+  t->setName(F("fsck() fails its torn-move check when it can't tell whether ~WORK shares a ~LOST dir"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onListDirNames = strdup("1/\n");
+  ts.onChainSharingReturn = sdstorage::ChainSharing::UNKNOWN;
+  ts.onRemoveEntryOnlyReturn = true;
+  t->verify(!helper.removeTornWorkDirMove(sdStorage, &ts), F("removeTornWorkDirMove should fail"));
+  t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed"));
+}
 
 #endif

@@ -12,6 +12,7 @@
 #include <SDStorage.h>
 #include <StreamableDTO.h>
 #include "avr/fatfs/ff.h"
+#include "avr/fatfs/ffext.h"
 
 using namespace BareMetalHAL;
 
@@ -41,6 +42,14 @@ bool cardRemove(const char* path) {
   return f_unlink(path) == FR_OK;
 }
 
+bool cardMkdir(const char* path) {
+  return f_mkdir(path) == FR_OK;
+}
+
+bool cardLink(const char* oldPath, const char* newPath) {
+  return f_link(oldPath, newPath) == FR_OK;
+}
+
 bool cardRmdir(const char* path) {
   return f_unlink(path) == FR_OK;
 }
@@ -52,6 +61,14 @@ bool cardDirEmpty(const char* path) {
   bool empty = f_readdir(&dir, &fno) == FR_OK && fno.fname[0] == 0;
   f_closedir(&dir);
   return empty;
+}
+
+bool cardFreeClusters(uint32_t* count) {
+  FATFS* fs;
+  DWORD free;
+  bool counted = f_getfree("", &free, &fs) == FR_OK;
+  *count = free;
+  return counted;
 }
 
 bool cardRead(const char* path, char* buffer, size_t bufferSize) {
@@ -117,7 +134,13 @@ int main() {
     testFsck,
     testTransaction_repeatFileEdit,
     testTransaction_repeatFileAndIndexEdits,
-    testTransaction_repeatFileIndexAndSequenceEdits
+    testTransaction_repeatFileIndexAndSequenceEdits,
+    testFsck_tornSaveKeepsSavedFile,
+    testFsck_tornTxnToCommitRename,
+    testFsck_tornWorkDirMove,
+    testFsck_uncleanableWorkDirMovesToLost,
+    testFsck_unappliableEntryIsLost,
+    testPurge_keepsLostDir
   };
   runTestSuiteShowMem(tests, before);
 

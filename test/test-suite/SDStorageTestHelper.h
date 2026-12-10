@@ -37,8 +37,11 @@ class SDStorageTestHelper {
     void commit(Transaction* txn) {
       txn->setCommitted();
     };
+    bool removeTree(SDStorage* sdStorage, const char* dirName) {
+      return sdStorage->_storageProvider._removeTree(dirName);
+    };
     bool doFsck(SDStorage* sdStorage) {
-      return sdStorage->fsck();
+      return sdStorage->fsck(nullptr);
     };
 
 };

@@ -17,11 +17,16 @@
 #include "SDStorageTestHelper.h"
 
 bool cardExists(const char* path);
+bool cardMkdir(const char* path);
+// Adds newPath as a second entry for oldPath's chain, as a rename cut short
+// leaves them. False where the card library can't.
+bool cardLink(const char* oldPath, const char* newPath);
 bool cardRemove(const char* path);
 // Removes an empty directory
 bool cardRmdir(const char* path);
 // True if the directory holds nothing
 bool cardDirEmpty(const char* path);
+bool cardFreeClusters(uint32_t* count);
 // Reads path into buffer, null-terminated
 bool cardRead(const char* path, char* buffer, size_t bufferSize);
 // Writes a file in chunks: cardWriteBegin() creates or replaces it
@@ -812,6 +817,184 @@ void testFsck(TestInvocation* t) {
 
   // cleanup
   cardRemove(fname2);
+}
+
+const char LOST_DIR[] = "/TESTROOT/~LOST";
+const char WORK_DIR[] = "/TESTROOT/~WORK";
+
+// True if removing path frees exactly one cluster, so path still owned
+// its chain: false if a recovery freed it, letting a later write take it.
+bool removeFreesOneCluster(const char* path) {
+  uint32_t before;
+  uint32_t after;
+  bool freed = cardFreeClusters(&before) && cardRemove(path) && cardFreeClusters(&after);
+  return freed && after == before + 1;
+}
+
+// Records each of fnames in the transaction's file on the card, as
+// writeTxn() does for one.
+bool writeTxnFiles(Transaction* txn, const char* fname1, const char* fname2) {
+  char filename[64];
+  helper.getTxnFilename(txn, filename, 64);
+  char line[64];
+  static const char fmt[] PROGMEM = "%s=%s\n";
+  bool written = cardWriteBegin(filename);
+  snprintf_P(line, 64, fmt, fname1, helper.getTmpFilename(txn, fname1));
+  written = written && cardWriteChunk(line);
+  snprintf_P(line, 64, fmt, fname2, helper.getTmpFilename(txn, fname2));
+  written = written && cardWriteChunk(line);
+  return cardWriteEnd() && written;
+}
+
+bool recoveryIs(SDStorage::RecoveryResult expected) {
+  return sdStorage.getRecoveryResult() == expected;
+}
+
+void testFsck_tornSaveKeepsSavedFile(TestInvocation* t) {
+  t->setName(F("begin() finishes a save whose rename was cut short"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  const char* saved = "/TESTROOT/torn.dat";
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardWrite(saved, "p=0\n"), F("writing torn.dat failed"));
+  Transaction* txn = helper.newTransaction(&sdStorage);
+  helper.addToTxn(txn, saved);
+  helper.commit(txn);
+  t->verify(writeTxn(txn, saved), F("writing the commit file failed"));
+  char* tmp = helper.getTmpFilename(txn, saved);
+  t->verify(cardWrite(tmp, "p=1\n"), F("writing the tmp file failed"));
+  // The rename to torn.dat reached the card, but its removal of the tmp entry didn't
+  t->verify(cardRemove(saved), F("removing torn.dat failed"));
+  if (!t->passed()) return;
+  t->verify(cardLink(tmp, saved), F("SKIPPED: needs cardLink()"));
+  delete txn;
+  if (!t->passed()) return;
+
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::FINISHED_COMMITS), F("expected FINISHED_COMMITS"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK not empty after recovery"));
+  char text[16];
+  t->verify(cardRead(saved, text, sizeof(text)), F("reading torn.dat failed"));
+  t->verifyEqual(text, F("p=1\n"), F("torn.dat lost its data"));
+  t->verify(removeFreesOneCluster(saved), F("recovery freed torn.dat's chain"));
+}
+
+void testFsck_tornTxnToCommitRename(TestInvocation* t) {
+  t->setName(F("begin() finishes a commit whose rename to the commit name was cut short"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  const char* saved = "/TESTROOT/tornc.dat";
+  helper.removeTree(&sdStorage, LOST_DIR);
+  cardRemove(saved);
+  Transaction* txn = helper.newTransaction(&sdStorage);
+  helper.addToTxn(txn, saved);
+  t->verify(writeTxn(txn, saved), F("writing the .txn file failed"));
+  char txnPath[64];
+  helper.getTxnFilename(txn, txnPath, sizeof(txnPath));
+  helper.commit(txn);
+  char commitPath[64];
+  helper.getTxnFilename(txn, commitPath, sizeof(commitPath));
+  t->verify(cardWrite(helper.getTmpFilename(txn, saved), "c=1\n"), F("writing the tmp file failed"));
+  if (!t->passed()) return;
+  t->verify(cardLink(txnPath, commitPath), F("SKIPPED: needs cardLink()"));
+  delete txn;
+  if (!t->passed()) return;
+
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::FINISHED_COMMITS), F("expected FINISHED_COMMITS"));
+  t->verify(!cardExists(txnPath), F("the .txn file is still there"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK not empty after recovery"));
+  char text[16];
+  t->verify(cardRead(saved, text, sizeof(text)), F("reading tornc.dat failed"));
+  t->verifyEqual(text, F("c=1\n"), F("tornc.dat is wrong"));
+  t->verify(removeFreesOneCluster(saved), F("recovery freed tornc.dat's chain"));
+}
+
+void testFsck_tornWorkDirMove(TestInvocation* t) {
+  t->setName(F("begin() finishes a move of ~WORK into ~LOST that was cut short"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardWrite("/TESTROOT/~WORK/keep.dat", "k=1\n"), F("writing keep.dat failed"));
+  t->verify(cardMkdir(LOST_DIR), F("making ~LOST failed"));
+  if (!t->passed()) return;
+  t->verify(cardLink(WORK_DIR, "/TESTROOT/~LOST/1"), F("SKIPPED: needs cardLink()"));
+  if (!t->passed()) return;
+
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::NONE), F("expected NONE"));
+  char text[16];
+  t->verify(cardRead("/TESTROOT/~LOST/1/keep.dat", text, sizeof(text)), F("~LOST/1/keep.dat is gone"));
+  t->verifyEqual(text, F("k=1\n"), F("~LOST/1/keep.dat is wrong"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK should exist and be empty"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
+void testFsck_uncleanableWorkDirMovesToLost(TestInvocation* t) {
+  t->setName(F("begin() moves a ~WORK it can't clean up into ~LOST"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  // A directory that isn't empty can't be removed
+  t->verify(cardMkdir("/TESTROOT/~WORK/SUB"), F("making ~WORK/SUB failed"));
+  t->verify(cardWrite("/TESTROOT/~WORK/SUB/X.DAT", "x=1\n"), F("writing X.DAT failed"));
+  if (!t->passed()) return;
+
+  errThrown = false;
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::MOVED_WORK_DIR), F("expected MOVED_WORK_DIR"));
+  t->verify(cardExists("/TESTROOT/~LOST/1/SUB/X.DAT"), F("~LOST/1/SUB/X.DAT is missing"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK should exist and be empty"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
+void testFsck_unappliableEntryIsLost(TestInvocation* t) {
+  t->setName(F("begin() makes a file it can't apply missing and applies the rest"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  // A directory that isn't empty can't be replaced
+  const char* blocked = "/TESTROOT/blocked";
+  const char* applied = "/TESTROOT/applied.dat";
+  helper.removeTree(&sdStorage, LOST_DIR);
+  helper.removeTree(&sdStorage, blocked);
+  cardRemove(applied);
+  t->verify(cardMkdir(blocked), F("making blocked failed"));
+  t->verify(cardWrite("/TESTROOT/blocked/X.DAT", "x=1\n"), F("writing X.DAT failed"));
+  Transaction* txn = helper.newTransaction(&sdStorage);
+  helper.addToTxn(txn, blocked);
+  helper.addToTxn(txn, applied);
+  helper.commit(txn);
+  t->verify(writeTxnFiles(txn, blocked, applied), F("writing the commit file failed"));
+  t->verify(cardWrite(helper.getTmpFilename(txn, blocked), "b=1\n"), F("writing blocked's tmp failed"));
+  t->verify(cardWrite(helper.getTmpFilename(txn, applied), "a=1\n"), F("writing applied's tmp failed"));
+  delete txn;
+  if (!t->passed()) return;
+
+  t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
+  t->verify(recoveryIs(SDStorage::RecoveryResult::LOST_FILES), F("expected LOST_FILES"));
+  t->verify(!cardExists(blocked), F("blocked should be missing"));
+  char text[16];
+  t->verify(cardRead(applied, text, sizeof(text)), F("applied.dat is missing"));
+  t->verifyEqual(text, F("a=1\n"), F("applied.dat is wrong"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK not empty after recovery"));
+  cardRemove(applied);
+}
+
+void testPurge_keepsLostDir(TestInvocation* t) {
+  t->setName(F("purge() keeps ~LOST"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardMkdir(LOST_DIR) && cardMkdir("/TESTROOT/~LOST/1"), F("making ~LOST/1 failed"));
+  t->verify(cardWrite("/TESTROOT/~LOST/1/Y.DAT", "y=1\n"), F("writing Y.DAT failed"));
+  t->verify(cardWrite("/TESTROOT/gone.dat", "g=1\n"), F("writing gone.dat failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.purge(), F("purge() failed"));
+  t->verify(cardExists("/TESTROOT/~LOST/1/Y.DAT"), F("~LOST/1/Y.DAT is gone"));
+  t->verify(!cardExists("/TESTROOT/gone.dat"), F("gone.dat should have been removed"));
+  t->verify(cardDirEmpty(WORK_DIR), F("~WORK should exist and be empty"));
+  helper.removeTree(&sdStorage, LOST_DIR);
 }
 
 #endif

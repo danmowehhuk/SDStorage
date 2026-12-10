@@ -30,6 +30,8 @@ FileHelper::FileHelper(const char* rootDir, bool isRootDirPmem) {
   if (result) _workDir = strdup(buffer);
   result &= canonicalFilename(Filename::fromProgmem(_SDSTORAGE_SEQ_DIR), buffer, MAX_FILENAME_LENGTH);
   if (result) _seqDir = strdup(buffer);
+  result &= canonicalFilename(Filename::fromProgmem(_SDSTORAGE_LOST_DIR), buffer, MAX_FILENAME_LENGTH);
+  if (result) _lostDir = strdup(buffer);
 #if (defined(DEBUG))
   if (!result) {
     SDStorageHal::println(F("FileHelper initialization failed"));
@@ -42,10 +44,12 @@ FileHelper::~FileHelper() {
   if (_workDir) free(_workDir);
   if (_idxDir) free(_idxDir);
   if (_seqDir) free(_seqDir);
+  if (_lostDir) free(_lostDir);
   _rootDir = nullptr;
   _workDir = nullptr;
   _idxDir = nullptr;
   _seqDir = nullptr;
+  _lostDir = nullptr;
 }
 
 /*

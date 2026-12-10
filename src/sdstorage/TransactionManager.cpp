@@ -2,7 +2,8 @@
 #include "../hal/SDStorageHal.h"
 
 bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
-  bool commitSuccess = false;
+  bool renamed = false;
+  bool applied = false;
   do {
     char oldName[FileHelper::MAX_FILENAME_LENGTH];
     if (!txn->getFilename(oldName, FileHelper::MAX_FILENAME_LENGTH)) break;
@@ -10,23 +11,27 @@ bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
     char newName[FileHelper::MAX_FILENAME_LENGTH];
     if (!txn->getFilename(newName, FileHelper::MAX_FILENAME_LENGTH)) break;
     if (!_storageProvider->_rename(oldName, newName, testState)) break;
-    if (!applyChanges(txn, testState)) break;
-    commitSuccess = true;
+    renamed = true;
+    applied = applyChanges(txn, false, testState);
   } while (false);
 
-  if (!commitSuccess) {
+  if (applied) {
+    cleanupTxn(txn, testState);
+  } else {
     /*
-     * Something failed that should not have failed. This means the files might
-     * be in an inconsistent state. Call the supplied errFunction.
+     * Leave the card as it is, commit file included: fsck() on the next
+     * begin() finishes a commit that started, or rolls back one that didn't.
      */
 #if defined(DEBUG)
-    SDStorageHal::println(F("ERROR: TransactionManager::commitTxn"));
+    SDStorageHal::print(F("ERROR: TransactionManager::commitTxn"));
+    SDStorageHal::println(renamed ? F(" - left for fsck to finish") : F(" - left for fsck to roll back"));
 #endif
+    // The commit file may yet be applied over a later save of the same files
+    _commitUnfinished = true;
     if (_errFunction != nullptr) _errFunction();
+    delete txn;
   }
-
-  cleanupTxn(txn, testState);
-  return commitSuccess;
+  return applied;
 }
 
 bool TransactionManager::abortTxn(Transaction* txn, void* testState) {
@@ -189,54 +194,84 @@ void TransactionManager::cleanupTxn(Transaction* txn, void* testState) {
   delete txn;
 }
 
-bool TransactionManager::applyChanges(Transaction* txn, void* testState) {
+bool TransactionManager::applyChange(StorageProvider* storageProvider, const char* filename,
+                                     const char* tmpFilename, void* testState) {
+  bool applied = false;
+  if (strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) == 0) {
+    applied = !storageProvider->_exists(filename, testState)
+        || storageProvider->_remove(filename, testState);
+  } else if (!storageProvider->_exists(tmpFilename, testState)) {
+    // Applied already, or never written
+    applied = true;
+  } else if (!storageProvider->_exists(filename, testState)) {
+    applied = storageProvider->_rename(tmpFilename, filename, testState);
+  } else {
+    sdstorage::ChainSharing sharing = storageProvider->_getChainSharing(tmpFilename, filename, testState);
+    if (sharing == sdstorage::ChainSharing::SHARED) {
+      // A rename cut short: filename already holds the new data, and removing
+      // it would free that data
+      applied = storageProvider->_removeEntryOnly(tmpFilename, testState);
+    } else if (sharing == sdstorage::ChainSharing::SEPARATE) {
+      applied = storageProvider->_remove(filename, testState)
+          && storageProvider->_rename(tmpFilename, filename, testState);
+    }
+    // UNKNOWN: removing either might free the other's data, so neither goes
+  }
+  return applied;
+}
+
+bool TransactionManager::makeMissing(StorageProvider* storageProvider, const char* filename,
+                                     const char* tmpFilename, void* testState) {
+  bool missing = !storageProvider->_exists(filename, testState);
+  if (!missing) {
+    bool separate = strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) == 0
+        || !storageProvider->_exists(tmpFilename, testState)
+        || storageProvider->_getChainSharing(tmpFilename, filename, testState) == sdstorage::ChainSharing::SEPARATE;
+    missing = separate && (storageProvider->_remove(filename, testState)
+                           || storageProvider->_removeEntryOnly(filename, testState));
+  }
+  return missing;
+}
+
+bool TransactionManager::applyChanges(Transaction* txn, bool loseUnappliable, void* testState) {
 
   auto applyChangesFunction = [](const char* filename, const char* tmpFilename, bool /*keyPmem*/,
                                  bool /*valuePmem*/, void* capture) -> bool {
     TransactionCapture* c = static_cast<TransactionCapture*>(capture);
-
-    if (strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) == 0) {
-      // tombstone - delete the file
-      c->storageProvider->_remove(filename, c->ts);
-    } else if (!c->storageProvider->_exists(tmpFilename, c->ts)) {
-      // No changes to apply (tmpFile was never written)
-    } else {
-      if (c->storageProvider->_exists(filename, c->ts) && !c->storageProvider->_remove(filename, c->ts)) {
-#if defined(DEBUG)
-        SDStorageHal::print(F("Old file could not be removed: "));
-        SDStorageHal::println(filename);
-#endif
-        c->success = false;
-        return false;
+    StorageProvider* sp = c->storageProvider;
+    bool applied = false;
+    for (uint8_t attempt = 0; !applied && attempt < APPLY_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        SDStorageHal::delay(APPLY_RETRY_DELAY_MS);
       }
-      if (!c->storageProvider->_rename(tmpFilename, filename, c->ts)) {
-#if defined(DEBUG)
-        SDStorageHal::print(F("Could not move "));
-        SDStorageHal::print(tmpFilename);
-        SDStorageHal::print(F(" to "));
-        SDStorageHal::println(filename);
-#endif
-        c->success = false;
-        return false;
-      }
+      applied = applyChange(sp, filename, tmpFilename, c->ts);
     }
-    return true;
+    if (!applied && c->loseUnappliable) {
+      applied = makeMissing(sp, filename, tmpFilename, c->ts);
+      // A delete that leaves the file missing did what it was asked
+      bool lost = applied && strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) != 0;
+      c->lostFiles = c->lostFiles || lost;
+#if defined(DEBUG)
+      if (lost) {
+        SDStorageHal::print(F("Change couldn't be applied, file lost: "));
+        SDStorageHal::println(filename);
+      }
+#endif
+    }
+    if (!applied) {
+#if defined(DEBUG)
+      SDStorageHal::print(F("Change couldn't be applied: "));
+      SDStorageHal::println(filename);
+#endif
+      c->success = false;
+    }
+    // Losing what can't be applied, every other change still gets its chance
+    return applied || c->loseUnappliable;
   };
 
   TransactionCapture capture(_storageProvider, testState);
+  capture.loseUnappliable = loseUnappliable;
   txn->processEntries(applyChangesFunction, &capture);
-  if (!capture.success) {
-#if defined(DEBUG)
-    /*
-     * One of the changes was not successfully applied. This leaves the
-     * data in an inconsistent state that must be manually repaired.
-     *
-     * If this ever happens, it's a bug!
-     */
-    SDStorageHal::println(F("ERROR: All transaction changes NOT applied!"));
-#endif
-    return false;
-  }
-  return true;
+  _lostFiles = capture.lostFiles;
+  return capture.success;
 }
-

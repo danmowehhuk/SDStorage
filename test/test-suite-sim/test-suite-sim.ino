@@ -8,6 +8,9 @@ void setup() {
     testBegin,
     testPurge,
     testPurge_removeFails,
+    testPurge_keepsLostDir,
+    testBegin_noRecoveryOnEmptyWorkDir,
+    testGetLostDir,
     testConstructor,
     testCanonicalFilename,
     testCanonicalFilename_rejectsTooLong,
@@ -106,10 +109,30 @@ void setup() {
     testIdxPrefixSearch_over10Matches,
     testIdxPrefixSearch_largeIndex,
     testIdxPrefixSearch_largeIndexEmptyPrefix,
-    testIdxPrefixSearch_largeIndexPrefixIsKey
+    testIdxPrefixSearch_largeIndexPrefixIsKey,
+    testListDir_callsForEachName,
+    testListDir_stopsWhenFunctionReturnsFalse,
+    testApply_retriesAFailedRename,
+    testApply_sharedChainRemovesTmpEntryOnly,
+    testCommit_failureKeepsCommitFile,
+    testApply_loseUnappliableMakesFileMissing,
+    testApply_tombstoneRemoveIsRetried,
+    testApply_unknownSharingRemovesNothing,
+    testApply_loseRemovesNothingItCantTell,
+    testApply_loseKeepsAFileSharingItsChain,
+    testApply_loseGoesOnToTheNextFile,
+    testApply_unremovableTombstoneIsntLost,
+    testCommit_failureBlocksNewTxnsUntilBegin,
+    testFsck_txnTwinOfCommitIsRemovedAlone,
+    testFsck_unknownTxnTwinKeepsCommitFile,
+    testFsck_leftoverTwinIsRemovedAlone,
+    testFsck_leftoverOfUnknownSharingIsKept,
+    testFsck_leftoverCommitFileIsKept,
+    testFsck_tornMoveFoundBehindAGap,
+    testFsck_tornMoveCheckFailsWhenItCantTell
   };
 
-  runTestSuiteShowMem(tests, before, nullptr);
+  runTestSuiteShowMem(tests, before, after);
 
 }
 

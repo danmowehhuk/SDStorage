@@ -38,6 +38,22 @@ bool cardDirEmpty(const char* path) {
   return empty;
 }
 
+bool cardMkdir(const char* path) {
+  return sdFat->mkdir(path);
+}
+
+// SdFat can't make two entries share a chain, so the tests that need it
+// report SKIPPED here.
+bool cardLink(const char* /*oldPath*/, const char* /*newPath*/) {
+  return false;
+}
+
+bool cardFreeClusters(uint32_t* count) {
+  int32_t free = sdFat->freeClusterCount();
+  *count = free;
+  return free >= 0;
+}
+
 bool cardRead(const char* path, char* buffer, size_t bufferSize) {
   File file = sdFat->open(path, O_RDONLY);
   if (!file) return false;
@@ -101,7 +117,13 @@ void setup() {
     testFsck,
     testTransaction_repeatFileEdit,
     testTransaction_repeatFileAndIndexEdits,
-    testTransaction_repeatFileIndexAndSequenceEdits
+    testTransaction_repeatFileIndexAndSequenceEdits,
+    testFsck_tornSaveKeepsSavedFile,
+    testFsck_tornTxnToCommitRename,
+    testFsck_tornWorkDirMove,
+    testFsck_uncleanableWorkDirMovesToLost,
+    testFsck_unappliableEntryIsLost,
+    testPurge_keepsLostDir
   };
 
   runTestSuiteShowMem(tests, before, nullptr);
