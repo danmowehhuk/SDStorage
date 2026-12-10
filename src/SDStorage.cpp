@@ -68,14 +68,19 @@ sdstorage::FileStatus SDStorage::load(const char* filename, StreamableDTO* dto, 
   FileHelper::Filename fname(filename, isFilenamePmem);
   char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
   sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
-  if (_fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)) {
+  bool named = _fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH);
+  if (named && txn != nullptr && _txnManager->isErased(txn, resolvedFilename)) {
+    status = sdstorage::FileStatus::MISSING;
+  } else if (named) {
     const char* readSource = resolvedFilename;
     if (txn != nullptr) {
       char* staged = _txnManager->getReadSource(txn, resolvedFilename, testState);
       if (staged) readSource = staged;
     }
-    status = _storageProvider._exists(readSource, testState)
-        ? _storageProvider._loadFromStream(readSource, dto, testState) : sdstorage::FileStatus::MISSING;
+    status = _storageProvider._findFile(readSource, testState);
+    if (status == sdstorage::FileStatus::OK) {
+      status = _storageProvider._loadFromStream(readSource, dto, testState);
+    }
   }
   return status;
 }

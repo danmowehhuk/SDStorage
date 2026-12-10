@@ -79,8 +79,10 @@ class SDStorage {
     // What begin() did about saves that a reset or power loss interrupted,
     // in order of severity.
     enum class RecoveryResult : uint8_t {
-      NONE,              // nothing was left to recover
-      ROLLED_BACK,       // an unfinished transaction was rolled back
+      NONE,              // no commit needed finishing (unfinished
+                         // transactions are rolled back, unreported)
+      ROLLED_BACK,       // an unfinished transaction was rolled back; not
+                         // reported yet
       FINISHED_COMMITS,  // interrupted commits were finished
       LOST_FILES,        // a commit's change couldn't be applied, so its file
                          // is now missing
@@ -125,13 +127,16 @@ class SDStorage {
     // the file, it loads the transaction's copy.
     // Params:
     //   filename       - the file's name
-    //   dto            - gets the file's contents; untouched if it's MISSING
+    //   dto            - gets the file's contents: untouched if MISSING or
+    //                    UNREADABLE, and not to be trusted if DAMAGED or
+    //                    REJECTED
     //   isFilenamePmem - whether filename is in PROGMEM
     //   testState      - the mock's state, in the test build
     //   txn            - the transaction to read through, or nullptr
     // Returns OK, MISSING, DAMAGED (its checksum line is missing or wrong),
     // REJECTED (it's whole but the DTO refused it) or UNREADABLE (a bad name,
-    // or the card couldn't open it).
+    // or a card error; with SdFat a card error while finding the file reads
+    // as MISSING).
     sdstorage::FileStatus load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false,
                                void* testState = nullptr, Transaction* txn = nullptr);
     sdstorage::FileStatus load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr,
@@ -163,7 +168,7 @@ class SDStorage {
     //   isDir   - whether the entry is a directory
     //   context - what listDir() was given
     // Returns true to go on to the next entry, false to stop.
-    typedef StorageProvider::DirEntryFunction DirEntryFunction;
+    typedef bool (*DirEntryFunction)(const char* name, bool isDir, void* context);
 
     // Calls f for each entry in a directory, one at a time, until f returns
     // false. The work and lost-and-found dirs are skipped. f may load, erase
@@ -176,6 +181,7 @@ class SDStorage {
     //   isDirNamePmem - whether dirName is in PROGMEM
     //   testState     - the mock's state, in the test build
     // Returns false if the name is bad or the directory couldn't be read.
+    // Not implemented yet: always returns false.
     bool listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem = false,
                  void* testState = nullptr);
     bool listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState = nullptr);
@@ -191,6 +197,7 @@ class SDStorage {
     // Returns true if the file was copied and the original erased; false for
     // a bad name, a missing file or a directory, a full lost-and-found dir,
     // or a failed copy, which erases nothing.
+    // Not implemented yet: always returns false.
     bool moveToLost(const char* filename, bool isFilenamePmem = false, void* testState = nullptr);
     bool moveToLost(const FlashStr* filename, void* testState = nullptr);
 
@@ -262,6 +269,7 @@ class SDStorage {
       free(ramKey);
       return result;
     };
+
     // Reads a whole index and checks its checksum line. Lookups and searches
     // read only part of an index, so they don't.
     // Params:
@@ -269,6 +277,7 @@ class SDStorage {
     //   testState - the mock's state, in the test build
     // Returns OK, MISSING, DAMAGED, or UNREADABLE for a bad name or a file
     // the card couldn't open.
+    // Not implemented yet: always returns UNREADABLE.
     sdstorage::FileStatus idxCheck(Index idx, void* testState = nullptr);
 
     // Replaces an index with an empty one, ignoring what it holds, so it can
@@ -278,6 +287,7 @@ class SDStorage {
     //   idx       - the index
     //   txn       - the transaction to stage it in, or nullptr for its own
     // Returns true if the empty index was written.
+    // Not implemented yet: always returns false.
     bool idxClear(Index idx, Transaction* txn = nullptr);
     bool idxClear(void* testState, Index idx, Transaction* txn = nullptr);
 
@@ -347,6 +357,7 @@ class SDStorage {
 
     // Reads a sequence's file and checks it, as idxCheck() does an index's.
     // A file holding 0, which no sequence stores, is DAMAGED.
+    // Not implemented yet: always returns UNREADABLE.
     sdstorage::FileStatus seqCheck(Sequence seq, void* testState = nullptr);
 
 

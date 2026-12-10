@@ -166,6 +166,11 @@ char* TransactionManager::getReadSource(Transaction* txn, const char* filename, 
   return const_cast<char*>(filename);
 }
 
+bool TransactionManager::isErased(Transaction* txn, const char* filename, bool isPmem) {
+  char* tmpFilename = txn->getTmpFilename(filename, isPmem);
+  return tmpFilename && strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) == 0;
+}
+
 bool TransactionManager::finalizeTxn(Transaction* txn, bool autoCommit, bool success, void* testState) {
   if (autoCommit) {
     if (success) {

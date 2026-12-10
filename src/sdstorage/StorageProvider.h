@@ -64,6 +64,14 @@ class StorageProvider {
      * can be passed to MockSdFat when testing
      */
     bool _exists(const char* filename, void* testState = nullptr);
+
+    // Whether a file or directory exists, telling a card error apart from a
+    // missing entry. SdFat can't, so there a card error reads as MISSING.
+    // Params:
+    //   filename  - the entry's absolute name
+    //   testState - the mock's state, in the test build
+    // Returns OK if it exists, MISSING, or UNREADABLE for a card error.
+    sdstorage::FileStatus _findFile(const char* filename, void* testState = nullptr);
     bool _mkdir(const char* filename, void* testState = nullptr);
     // Loads a DTO from a file, checking its checksum line.
     // Params:

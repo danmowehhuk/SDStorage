@@ -191,6 +191,11 @@ void testLoad_statusesOnCard(TestInvocation* t) {
   t->verify(cardWrite("/TESTROOT/lstat2.dat", "abc=def\n"), F("couldn't write lstat2.dat"));
   if (!t->passed()) return;
   t->verify(sdStorage.load(F("lstat2.dat"), &dtoOut) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  // A well-formed checksum line that doesn't match
+  t->verify(cardWrite("/TESTROOT/lstat2.dat", "abc=def\n#00000000\n"), F("couldn't rewrite lstat2.dat"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.load(F("lstat2.dat"), &dtoOut) == sdstorage::FileStatus::DAMAGED,
+      F("expected DAMAGED for a checksum that doesn't match"));
   cardRemove("/TESTROOT/lstat1.dat");
   cardRemove("/TESTROOT/lstat2.dat");
 }

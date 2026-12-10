@@ -86,6 +86,21 @@ bool StorageProvider::_exists(const char* filename, void* testState) {
 #endif
 }
 
+sdstorage::FileStatus StorageProvider::_findFile(const char* filename, void* testState) {
+  (void)testState;  // used by the test build's mock
+#if defined(__SDSTORAGE_TEST)
+  return _sd.findFile(filename, testState);
+#elif defined(NO_ARDUINO)
+  FILINFO info;
+  FRESULT result = f_stat(filename, &info);
+  return result == FR_OK ? sdstorage::FileStatus::OK
+      : result == FR_NO_FILE || result == FR_NO_PATH ? sdstorage::FileStatus::MISSING
+      : sdstorage::FileStatus::UNREADABLE;
+#else
+  return _sd.exists(filename) ? sdstorage::FileStatus::OK : sdstorage::FileStatus::MISSING;
+#endif
+}
+
 bool StorageProvider::_mkdir(const char* filename, void* testState) {
   (void)testState;  // used by the test build's mock
 #if defined(__SDSTORAGE_TEST)
@@ -276,7 +291,7 @@ sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, Str
   if (src) {
     ChecksumReader reader(src);
     bool loaded = _streams.load(&reader, dto);
-    // verify() reads whatever the DTO left, so it runs either way
+    // Always, so damage reads as DAMAGED even when the DTO also refused it
     bool verified = reader.verify();
     status = !verified ? sdstorage::FileStatus::DAMAGED
         : !loaded ? sdstorage::FileStatus::REJECTED : sdstorage::FileStatus::OK;
