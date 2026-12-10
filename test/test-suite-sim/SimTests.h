@@ -445,7 +445,7 @@ void testLoadFile(TestInvocation* t) {
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // myFile.dat exists?
 
-  ts.onLoadData = strdup(F("foo=bar\n"));
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
   t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts), F("Load failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
@@ -462,7 +462,7 @@ void testLoadFile_withTxn_readsStagedEdit(TestInvocation* t) {
 
   ts.onExistsReturn[2] = true; // getReadSource: staged tmp file exists (written earlier in this txn)
   ts.onExistsReturn[3] = true; // load's own exists() check on the resolved readSource (the tmp file)
-  ts.onLoadData = strdup(F("foo=bar\n"));
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
   t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts, txn), F("Load with txn failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
@@ -484,14 +484,14 @@ void testSaveFile_noTxn(TestInvocation* t) {
   StreamableDTO dto;
   dto.put("def", "ghi");
   t->verify(sdStorage->save(&ts, F("writeMe.dat"), &dto), F("Save failed"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("def=ghi\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("def=ghi\n")), F("Unexpected data written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
 void testSimpleRead(TestInvocation* t) {
   t->setName(F("Simple storage reads a whole file under the root"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD1234"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
   char buffer[9];
   t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read failed"));
@@ -511,7 +511,7 @@ void testSimpleRead_missingFile(TestInvocation* t) {
 void testSimpleRead_doesntFit(TestInvocation* t) {
   t->setName(F("Simple storage fails to read a file too long for the buffer"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD12345"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD12345"));
   char buffer[9];
   t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read of a file too long should fail"));
@@ -521,7 +521,7 @@ void testSimpleRead_doesntFit(TestInvocation* t) {
 void testSimpleRead_emptyFile(TestInvocation* t) {
   t->setName(F("Simple storage reads an empty file as empty text"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F(""));
+  ts.onReadTextData = helper.withTrailer(F(""));
   char buffer[9] = "stale";
   t->verify(sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
         F("Read failed"));
@@ -531,7 +531,7 @@ void testSimpleRead_emptyFile(TestInvocation* t) {
 void testSimpleRead_invalidName(TestInvocation* t) {
   t->setName(F("Simple storage rejects an invalid FAT16 name"));
   MockSdFat::TestState ts;
-  ts.onReadTextData = strdup(F("ABCD1234"));
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
   char buffer[9] = "stale";
   t->verify(!sdStorage->getSimpleSDStorage()->read(F("toolongname.txt"), buffer, sizeof(buffer), &ts),
         F("Read of an invalid name should fail"));
@@ -556,7 +556,7 @@ void testSimpleWrite(TestInvocation* t) {
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
   t->verify(sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write failed"));
-  t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
+  t->verify(helper.hasValidTrailer(ts.writeTextDataCaptor.get(), F("ABCD1234")), F("Unexpected text written"));
   t->verify(isTmpFile(ts.writeTextFilenameCaptor), F("The text should go to a tmp file"));
   t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/simple.txt"), F("The tmp file should become simple.txt"));
 }
@@ -691,7 +691,7 @@ void testSeqCurrent_existingValue(TestInvocation* t) {
   t->setName(F("Sequence current() - existing value"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists
-  ts.onLoadData = strdup(F("v=42\n"));
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
 
   t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), &ts) == 42, F("Expected 42"));
 }
@@ -707,7 +707,7 @@ void testSeqInit_happyPath(TestInvocation* t) {
   ts.onRemoveReturn = true;
 
   t->verify(sdStorage->seqInit(&ts, Sequence(F("mySeq")), 1000), F("seqInit failed"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1000\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1000\n")), F("Unexpected data written"));
 }
 
 void testSeqInit_rejectsZero(TestInvocation* t) {
@@ -733,7 +733,7 @@ void testSeqNext_firstValueNoTxn(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
   t->verify(result == 1, F("Expected 1 for a brand-new sequence's first next()"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written"));
   t->verify(endsWith(ts.removeCaptor, F(".cmt")), F("Last file removed should have been .cmt file"));
 }
 
@@ -741,7 +741,7 @@ void testSeqNext_incrementsExistingValue(TestInvocation* t) {
   t->setName(F("Sequence next() - increments an existing value"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
   ts.onExistsReturn[1] = true; // mySeq.seq exists (beginTxn's addFileToTxn)
   ts.onExistsReturn[2] = false; // mySeq's tmp file doesn't exist yet
   ts.onRenameReturn = true;
@@ -749,14 +749,14 @@ void testSeqNext_incrementsExistingValue(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
   t->verify(result == 42, F("Expected 42"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=42\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=42\n")), F("Unexpected data written"));
 }
 
 void testSeqNext_overflowCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence next() - overflow calls errFunction, does not write"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("v=18446744073709551615\n")); // UINT64_MAX
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n")); // UINT64_MAX
 
   errThrown = false;
   uint64_t result = sdStorage->seqNext(&ts, Sequence(F("mySeq")));
@@ -773,7 +773,7 @@ void testSeqNext_corruptZeroValueCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence next() - existing file with unparseable/zero value calls errFunction, does not reset"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists (current() load)
-  ts.onLoadData = strdup(F("garbage\n")); // no "v=" key parses to value 0
+  ts.onLoadData = helper.withTrailer(F("garbage\n")); // no "v=" key parses to value 0
   ts.onExistsReturn[1] = true; // mySeq.seq still exists (next()'s curr==0 anomaly check)
 
   errThrown = false;
@@ -787,7 +787,7 @@ void testSeqCurrent_stringify(TestInvocation* t) {
   t->setName(F("Sequence current() - stringify overload"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=42\n"));
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
 
   char out[21];
   t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), out, toDecimalString, &ts), F("seqCurrent stringify failed"));
@@ -814,7 +814,7 @@ void testSeqNext_stringify_overflowFails(TestInvocation* t) {
   t->setName(F("Sequence next() - stringify overload returns false on overflow"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=18446744073709551615\n"));
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n"));
 
   char out[21];
   t->verify(!sdStorage->seqNext(&ts, Sequence(F("mySeq")), out, toDecimalString), F("Should have failed on overflow"));
@@ -835,7 +835,7 @@ void testSeqPeekNext_existingValue(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - an existing value peeks one more, writes nothing"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true; // mySeq.seq exists
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
 
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 42, F("Expected 42"));
   t->verify(!ts.writeDataCaptor.get() || strlen(ts.writeDataCaptor.get()) == 0, F("Should not have written anything"));
@@ -845,7 +845,7 @@ void testSeqPeekNext_overflowCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - overflow calls errFunction"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=18446744073709551615\n")); // UINT64_MAX
+  ts.onLoadData = helper.withTrailer(F("v=18446744073709551615\n")); // UINT64_MAX
 
   errThrown = false;
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 0, F("Expected 0 on overflow"));
@@ -856,7 +856,7 @@ void testSeqPeekNext_corruptValueCallsErrFunction(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - an unparseable existing file calls errFunction"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("garbage\n"));
+  ts.onLoadData = helper.withTrailer(F("garbage\n"));
 
   errThrown = false;
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), &ts) == 0, F("Expected 0 on a corrupt file"));
@@ -867,7 +867,7 @@ void testSeqPeekNext_stringify(TestInvocation* t) {
   t->setName(F("Sequence peekNext() - stringify overload"));
   MockSdFat::TestState ts;
   ts.onExistsReturn[0] = true;
-  ts.onLoadData = strdup(F("v=41\n"));
+  ts.onLoadData = helper.withTrailer(F("v=41\n"));
 
   char out[21];
   t->verify(sdStorage->seqPeekNext(Sequence(F("mySeq")), out, toDecimalString, &ts), F("seqPeekNext stringify failed"));
@@ -905,7 +905,7 @@ void testSeqNext_withExplicitTxn(TestInvocation* t) {
 
   uint64_t result = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(result == 1, F("Expected 1"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written"));
 
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
@@ -937,7 +937,7 @@ void testSeqNext_withExplicitTxn_calledTwice(TestInvocation* t) {
   ts.onExistsReturn[5] = false;
   uint64_t first = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(first == 1, F("Expected 1 on first call"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=1\n"), F("Unexpected data written on first call"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=1\n")), F("Unexpected data written on first call"));
 
   // Second next() call: the pending tmp file now exists, holding the value
   // written by the first call - next() must read that instead of the
@@ -948,7 +948,7 @@ void testSeqNext_withExplicitTxn_calledTwice(TestInvocation* t) {
   ts.writeDataCaptor.reset();
   uint64_t second = sdStorage->seqNext(&ts, mySeq, txn);
   t->verify(second == 2, F("Expected 2 on second call - must not repeat 1"));
-  t->verifyEqual(ts.writeDataCaptor.get(), F("v=2\n"), F("Unexpected data written on second call"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("v=2\n")), F("Unexpected data written on second call"));
 
   ts.onRenameReturn = true;
   ts.onRemoveReturn = true;
@@ -981,7 +981,7 @@ void testSeqNext_explicitTxn_pendingValueLoadFailureCallsErrFunction(TestInvocat
   // to writing 1 again.
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = true;
-  ts.onLoadData = strdup(F("garbage\n"));
+  ts.onLoadData = helper.withTrailer(F("garbage\n"));
   ts.writeDataCaptor.reset();
 
   errThrown = false;
@@ -2085,7 +2085,7 @@ void testCommit_failureBlocksNewTxnsUntilBegin(TestInvocation* t) {
 
 // A commit file naming one change: newFile.dat from 1.tmp.
 char* oneChangeCommitData() {
-  return strdup("/TESTROOT/newFile.dat=/TESTROOT/~WORK/1.tmp\n");
+  return helper.withTrailer("/TESTROOT/newFile.dat=/TESTROOT/~WORK/1.tmp\n");
 }
 
 void testFsck_txnTwinOfCommitIsRemovedAlone(TestInvocation* t) {
@@ -2299,6 +2299,88 @@ void testContentBoundFile_shorterThanTrailer(TestInvocation* t) {
   ContentBoundFile<MockIndexFile> bounded(file);
   t->verify(bounded.size() == 0, F("size() should be 0"));
   t->verify(bounded.read() == -1, F("read() should return -1"));
+}
+
+void testLoad_rejectsDamagedFile(TestInvocation* t) {
+  t->setName(F("load() fails on a file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
+  ts.onLoadData[5] = 'c';
+  StreamableDTO dto;
+  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a damaged file should fail"));
+}
+
+void testLoad_rejectsFileWithoutTrailer(TestInvocation* t) {
+  t->setName(F("load() fails on a file without a checksum"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = strdup(F("foo=bar\nbaz=qux\n"));
+  StreamableDTO dto;
+  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a file without a trailer should fail"));
+}
+
+void testSave_writesTrailer(TestInvocation* t) {
+  t->setName(F("save() ends the file with its checksum"));
+  MockSdFat::TestState ts;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsReturn[0] = false; // /TESTROOT/writeMe.dat exists?
+  ts.onExistsReturn[1] = true;  // /TESTROOT exists?
+  ts.onIsDirectoryReturn = true; // /TESTROOT is a dir
+  StreamableDTO dto;
+  dto.put("def", "ghi");
+  t->verify(sdStorage->save(&ts, F("writeMe.dat"), &dto), F("Save failed"));
+  t->verify(helper.hasValidTrailer(ts.writeDataCaptor.get(), F("def=ghi\n")), F("Unexpected data written"));
+}
+
+void testBeginTxn_writesTrailer(TestInvocation* t) {
+  t->setName(F("A transaction file ends with its checksum"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn != nullptr, F("beginTxn failed"));
+  t->verify(helper.endsWithValidTrailer(ts.writeTxnDataCaptor.get()), F("the transaction file has no valid trailer"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testSimpleRead_rejectsDamagedFile(TestInvocation* t) {
+  t->setName(F("Simple storage fails to read a file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onReadTextData = helper.withTrailer(F("ABCD1234"));
+  ts.onReadTextData[0] = 'X';
+  // Room for the trailer too, so only the check can fail the read
+  char buffer[32] = "stale";
+  t->verify(!sdStorage->getSimpleSDStorage()->read(F("simple.txt"), buffer, sizeof(buffer), &ts),
+        F("Read of a damaged file should fail"));
+  t->verifyEqual(buffer, F(""), F("The buffer should be left empty"));
+}
+
+void testSeqCurrent_damagedSequenceCallsErrFunction(TestInvocation* t) {
+  t->setName(F("Sequence current() - a damaged file calls errFunction"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // mySeq.seq exists
+  ts.onLoadData = helper.withTrailer(F("v=42\n"));
+  ts.onLoadData[2] = '5';
+  errThrown = false;
+  t->verify(sdStorage->seqCurrent(Sequence(F("mySeq")), &ts) == 0, F("Expected 0"));
+  t->verify(errThrown, F("Expected errFunction to be invoked"));
+}
+
+void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
+  t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onLoadData = oneChangeCommitData();
+  ts.onLoadData[1] = 'X';
+  ts.onChainSharingReturns[0] = sdstorage::ChainSharing::SEPARATE; // 0.txn and 0.CMT
+  ts.chainSharingReturnsCount = 1;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!helper.finishCommit(sdStorage, "0.CMT", &ts), F("the work dir shouldn't be clean"));
+  t->verify(ts.renameNewCaptor == nullptr, F("nothing should have been renamed"));
+  t->verify(!contains(ts.removeCaptor, F("0.cmt")), F("the commit file was removed"));
 }
 
 #endif

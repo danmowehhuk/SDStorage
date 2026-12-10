@@ -141,7 +141,14 @@ void setup() {
     testChecksum_tooShortFile,
     testChecksum_emptyFile,
     testContentBoundFile_hidesTrailer,
-    testContentBoundFile_shorterThanTrailer
+    testContentBoundFile_shorterThanTrailer,
+    testLoad_rejectsDamagedFile,
+    testLoad_rejectsFileWithoutTrailer,
+    testSave_writesTrailer,
+    testBeginTxn_writesTrailer,
+    testSimpleRead_rejectsDamagedFile,
+    testSeqCurrent_damagedSequenceCallsErrFunction,
+    testFsck_damagedCommitFileIsntApplied
   };
 
   runTestSuiteShowMem(tests, before, after);

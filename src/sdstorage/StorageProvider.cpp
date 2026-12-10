@@ -1,4 +1,5 @@
 #include "StorageProvider.h"
+#include "FileChecksum.h"
 #include "IndexScanFilters.h"
 #include "Strings.h"
 
@@ -111,11 +112,14 @@ bool StorageProvider::_writeTxnToStream(const char* filename, Transaction* txn, 
   if (!file) return false;
   dest = &file;
 #endif
-  _streams.send(dest, txn);
+  ChecksumWriter writer(dest);
+  _streams.send(&writer, txn);
+  bool written = writer.finish();
 #if (!defined(__SDSTORAGE_TEST))
-  file.close();
+  bool closed = file.close();
+  written = written && closed;
 #endif
-  return true;
+  return written;
 }
 
 bool StorageProvider::_isDir(const char* filename, void* testState) {
@@ -264,7 +268,8 @@ bool StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, 
   File file = _sd.open(filename, FILE_READ);
   src = &file;
 #endif
-  bool result = _streams.load(src, dto);
+  ChecksumReader reader(src);
+  bool result = _streams.load(&reader, dto) && reader.verify();
 #if defined(__SDSTORAGE_TEST)
   StringStream* ss = static_cast<StringStream*>(src);
   delete ss;
@@ -289,11 +294,14 @@ bool StorageProvider::_writeToStream(const char* filename, StreamableDTO* dto, v
   if (!file) return false;
   dest = &file;
 #endif
-  _streams.send(dest, dto);
+  ChecksumWriter writer(dest);
+  _streams.send(&writer, dto);
+  bool written = writer.finish();
 #if (!defined(__SDSTORAGE_TEST))
-  file.close();
+  bool closed = file.close();
+  written = written && closed;
 #endif
-  return true;
+  return written;
 }
 
 bool StorageProvider::_writeIndexLine(const char* indexFilename, const char* line, void* testState) {
@@ -345,18 +353,21 @@ bool StorageProvider::_readText(const char* filename, char* buffer, size_t buffe
     src = &file;
   }
 #endif
-  bool fits = src != nullptr;
+  bool complete = false;
   size_t length = 0;
-  int c;
-  while (fits && (c = src->read()) >= 0) {
-    if (length + 1 < bufferSize) {
-      buffer[length++] = (char)c;
-    } else {
-      fits = false;
+  if (src) {
+    ChecksumReader reader(src);
+    bool fits = true;
+    int c;
+    while (fits && (c = reader.read()) >= 0) {
+      if (length + 1 < bufferSize) {
+        buffer[length++] = (char)c;
+      } else {
+        fits = false;
+      }
     }
+    complete = fits && reader.verify();
   }
-  // read() returns -1 for an error as well as at the end.
-  bool complete = fits && src->available() == 0;
   buffer[complete ? length : 0] = '\0';
 #if defined(__SDSTORAGE_TEST)
   delete static_cast<StringStream*>(src);
@@ -383,9 +394,14 @@ bool StorageProvider::_writeText(const char* filename, const char* text, void* t
     dest = &file;
   }
 #endif
-  bool written = dest != nullptr;
-  for (const char* p = text; written && *p; p++) {
-    written = dest->write((uint8_t)*p) == 1;
+  bool written = false;
+  if (dest) {
+    ChecksumWriter writer(dest);
+    written = true;
+    for (const char* p = text; written && *p; p++) {
+      written = writer.write((uint8_t)*p) == 1;
+    }
+    written = written && writer.finish();
   }
 #if (!defined(__SDSTORAGE_TEST))
   // A small file's data reaches the card only when it's closed.
