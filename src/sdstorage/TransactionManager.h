@@ -148,6 +148,7 @@ class TransactionManager {
     friend class SDStorage;
     friend class IndexManager;
     friend class SequenceManager;
+    friend class SimpleSDStorage;
     friend class SDStorageTestHelper;
 
 };

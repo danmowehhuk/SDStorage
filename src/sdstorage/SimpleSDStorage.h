@@ -5,14 +5,16 @@
 #include "../hal/FlashStr.h"
 #include "FileHelper.h"
 #include "StorageProvider.h"
+#include "TransactionManager.h"
 #include <stddef.h>
 
 /*
- * Reads and writes small text files under SDStorage's root directory,
- * outside transactions. A write replaces the whole file in place, so losing
- * power part way through can leave it cut short or empty. Use it only for
- * data that can be lost, such as a setting with a default to fall back on,
- * and not on files that SDStorage's other operations write.
+ * Reads and writes small text files under SDStorage's root directory. Each
+ * write is its own transaction: the old file stays whole until the new one
+ * is on the card, and a failed commit blocks every write until begin() runs
+ * again, as any other does. Don't use it on files that SDStorage's other
+ * operations write: a write to a file an open transaction holds never
+ * returns.
  *
  * Get it from SDStorage::getSimpleSDStorage(), after SDStorage::begin().
  */
@@ -53,9 +55,10 @@ class SimpleSDStorage {
   private:
     FileHelper* _fileHelper;
     StorageProvider* _storageProvider;
+    TransactionManager* _txnManager;
 
-    SimpleSDStorage(FileHelper* fileHelper, StorageProvider* storageProvider):
-        _fileHelper(fileHelper), _storageProvider(storageProvider) {};
+    SimpleSDStorage(FileHelper* fileHelper, StorageProvider* storageProvider, TransactionManager* txnManager):
+        _fileHelper(fileHelper), _storageProvider(storageProvider), _txnManager(txnManager) {};
 
     bool read(FileHelper::Filename filename, char* buffer, size_t bufferSize, void* testState);
     bool write(FileHelper::Filename filename, const char* text, void* testState);

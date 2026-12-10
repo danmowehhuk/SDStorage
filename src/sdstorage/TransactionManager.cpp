@@ -105,6 +105,12 @@ bool TransactionManager::addFileToTxn(Transaction* txn, void* testState, const c
       }
       result = true;
     } while (false);
+  } else if (_storageProvider->_isDir(resolvedFilename, testState)) {
+    // Committing would replace the directory, or lose it with what it holds
+#if defined(DEBUG)
+    SDStorageHal::print(F("Not a file: "));
+    SDStorageHal::println(resolvedFilename);
+#endif
   } else {
     result = true;
   }

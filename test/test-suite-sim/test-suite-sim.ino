@@ -44,6 +44,8 @@ void setup() {
     testSimpleRead_emptyFile,
     testSimpleRead_invalidName,
     testSimpleWrite,
+    testSimpleWrite_failedWriteAborts,
+    testSimpleWrite_directoryIsntReplaced,
     testSimpleWrite_invalidName,
     testSimpleWrite_makesDirs,
     testSimpleWrite_existingDirs,

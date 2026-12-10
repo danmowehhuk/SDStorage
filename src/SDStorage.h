@@ -53,8 +53,8 @@ class SDStorage {
      */
     SDStorage(uint8_t sdCsPin, const char* rootDir, bool isRootDirPmem = false, void (*errFunction)() = nullptr):
           _errFunction(errFunction), _fileHelper(rootDir, isRootDirPmem), _storageProvider(sdCsPin),
-          _simpleStorage(&_fileHelper, &_storageProvider) {
-        _txnManager = new TransactionManager(&_fileHelper, &_storageProvider, _errFunction);
+          _txnManager(new TransactionManager(&_fileHelper, &_storageProvider, errFunction)),
+          _simpleStorage(&_fileHelper, &_storageProvider, _txnManager) {
         _idxManager = new IndexManager(&_fileHelper, &_storageProvider, _txnManager);
         _seqManager = new SequenceManager(&_fileHelper, &_storageProvider, _txnManager, _errFunction);
     };
@@ -343,8 +343,9 @@ class SDStorage {
     void (*_errFunction)() = nullptr;
     FileHelper _fileHelper;
     StorageProvider _storageProvider;
-    SimpleSDStorage _simpleStorage;
+    // Before _simpleStorage, which is made with it
     TransactionManager* _txnManager = nullptr;
+    SimpleSDStorage _simpleStorage;
     IndexManager* _idxManager = nullptr;
     SequenceManager* _seqManager = nullptr;
     RecoveryResult _recoveryResult = RecoveryResult::NONE;

@@ -539,12 +539,42 @@ void testSimpleRead_invalidName(TestInvocation* t) {
   t->verify(ts.readTextFilenameCaptor == nullptr, F("Nothing should have been read"));
 }
 
+// Whether text went to a transaction's tmp file, not to the file itself.
+bool isTmpFile(const char* filename) {
+  return contains(filename, F("/TESTROOT/~WORK/")) && endsWithIgnoreCase(filename, ".tmp");
+}
+
 void testSimpleWrite(TestInvocation* t) {
-  t->setName(F("Simple storage writes text to a file under the root"));
+  t->setName(F("Simple storage writes text to a file under the root, through a transaction"));
   MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false; // simple.txt doesn't exist yet
+  ts.onExistsReturn[1] = true; // /TESTROOT exists
+  ts.onIsDirectoryReturn = true;
+  ts.onExistsReturn[2] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[3] = true; // the tmp file, when the commit is applied
+  ts.onExistsReturn[4] = false; // simple.txt, when the commit is applied
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
   t->verify(sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write failed"));
   t->verifyEqual(ts.writeTextDataCaptor.get(), F("ABCD1234"), F("Unexpected text written"));
-  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/simple.txt"), F("Unexpected file written"));
+  t->verify(isTmpFile(ts.writeTextFilenameCaptor), F("The text should go to a tmp file"));
+  t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/simple.txt"), F("The tmp file should become simple.txt"));
+}
+
+void testSimpleWrite_failedWriteAborts(TestInvocation* t) {
+  t->setName(F("A simple write that fails leaves the file as it was"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // simple.txt exists
+  ts.onExistsReturn[1] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[2] = true; // the tmp file, when the transaction is aborted
+  ts.onWriteTextFails = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->getSimpleSDStorage()->write("simple.txt", "ABCD1234", &ts), F("Write should fail"));
+  t->verify(isTmpFile(ts.writeTextFilenameCaptor), F("The text should have gone to a tmp file"));
+  t->verify(ts.renameCallCount == 0, F("simple.txt shouldn't have been replaced"));
+  t->verify(ts.removeCallCount == 2, F("The tmp file and the transaction should have been removed"));
+  t->verify(endsWithIgnoreCase(ts.removeCaptor, ".txn"), F("The transaction wasn't aborted"));
 }
 
 void testSimpleWrite_invalidName(TestInvocation* t) {
@@ -555,27 +585,55 @@ void testSimpleWrite_invalidName(TestInvocation* t) {
   t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
 }
 
+void testSimpleWrite_directoryIsntReplaced(TestInvocation* t) {
+  t->setName(F("A simple write to a directory's name fails and leaves the directory"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // dir1 exists
+  ts.onExistsReturn[1] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[2] = true; // the tmp file, when a commit is applied
+  ts.onExistsReturn[3] = true; // dir1, when a commit is applied
+  ts.onIsDirectoryReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->getSimpleSDStorage()->write(F("dir1"), "ABCD1234", &ts), F("Write should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
+  t->verify(ts.removeCallCount == 0, F("Nothing should have been removed"));
+}
+
 void testSimpleWrite_makesDirs(TestInvocation* t) {
   t->setName(F("Simple storage makes the directories a write needs"));
   MockSdFat::TestState ts;
-  ts.onExistsAlways = true;
-  ts.onExistsAlwaysReturn = false;
+  ts.onExistsReturn[0] = false; // dir1
+  ts.onExistsReturn[1] = false; // dir1/dir2
+  ts.onExistsReturn[2] = false; // simple.txt
+  ts.onExistsReturn[3] = true; // dir1/dir2, now made
+  ts.onIsDirectoryReturn = true;
+  ts.onExistsReturn[4] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[5] = true; // the tmp file, when the commit is applied
+  ts.onExistsReturn[6] = false; // simple.txt, when the commit is applied
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
   t->verify(sdStorage->getSimpleSDStorage()->write(F("dir1/dir2/simple.txt"), "ABCD1234", &ts),
         F("Write failed"));
   t->verify(ts.mkdirCallCount == 2, F("Both directories should have been made"));
   t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/dir1/dir2"), F("Unexpected directory made last"));
-  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/dir1/dir2/simple.txt"), F("Unexpected file written"));
+  t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/dir1/dir2/simple.txt"), F("Unexpected file written"));
 }
 
 void testSimpleWrite_existingDirs(TestInvocation* t) {
   t->setName(F("Simple storage doesn't remake directories that exist"));
   MockSdFat::TestState ts;
-  ts.onExistsAlways = true;
-  ts.onExistsAlwaysReturn = true;
+  ts.onExistsReturn[0] = true; // dir1
+  ts.onExistsReturn[1] = true; // simple.txt
+  ts.onExistsReturn[2] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[3] = true; // the tmp file, when the commit is applied
+  ts.onExistsReturn[4] = true; // simple.txt, when the commit is applied
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
   t->verify(sdStorage->getSimpleSDStorage()->write(F("/TESTROOT/dir1/simple.txt"), "ABCD1234", &ts),
         F("Write failed"));
   t->verify(ts.mkdirCallCount == 0, F("No directory should have been made"));
-  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/dir1/simple.txt"), F("Unexpected file written"));
+  t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/dir1/simple.txt"), F("Unexpected file written"));
 }
 
 void testSimpleWrite_invalidDirName(TestInvocation* t) {
