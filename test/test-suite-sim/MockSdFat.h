@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <StringStream.h>
+#include "../../src/sdstorage/ChainSharing.h"
 
 static const char _MOCK_TESTROOT[] PROGMEM = "TESTROOT";
 
@@ -86,7 +87,12 @@ class MockSdFat {
       bool onRenameReturns[8] = { false };
       uint8_t renameReturnsCount = 0;
       uint8_t renameCallCount = 0;
-      bool onShareChainReturn = false;
+      // Returned by the first chainSharingReturnsCount calls to
+      // getChainSharing(), before onChainSharingReturn.
+      sdstorage::ChainSharing onChainSharingReturns[8] = { sdstorage::ChainSharing::SEPARATE };
+      uint8_t chainSharingReturnsCount = 0;
+      uint8_t chainSharingCallCount = 0;
+      sdstorage::ChainSharing onChainSharingReturn = sdstorage::ChainSharing::SEPARATE;
       bool onRemoveEntryOnlyReturn = false;
       char* removeEntryOnlyCaptor = nullptr;
       // The names listDir() reports, one per line, a directory's ending in
@@ -203,6 +209,13 @@ class MockSdFat {
       return call < ts->renameReturnsCount ? ts->onRenameReturns[call] : ts->onRenameReturn;
     };
 
+    sdstorage::ChainSharing getChainSharing(const char* /*filename*/, const char* /*otherFilename*/,
+                                            void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      uint8_t call = ts->chainSharingCallCount++;
+      return call < ts->chainSharingReturnsCount ? ts->onChainSharingReturns[call] : ts->onChainSharingReturn;
+    };
+
     bool removeEntryOnly(const char* filename, void* testState) {
       TestState* ts = static_cast<TestState*>(testState);
       if (ts->removeEntryOnlyCaptor) free(ts->removeEntryOnlyCaptor);
@@ -220,9 +233,13 @@ class MockSdFat {
         size_t length = end ? static_cast<size_t>(end - name) : strlen(name);
         const char* next = end ? end + 1 : name + length;
         bool isDir = length > 0 && name[length - 1] == '/';
-        if (isDir) length--;
+        if (isDir) {
+          length--;
+        }
         char entry[13];
-        if (length >= sizeof(entry)) length = sizeof(entry) - 1;
+        if (length >= sizeof(entry)) {
+          length = sizeof(entry) - 1;
+        }
         memcpy(entry, name, length);
         entry[length] = '\0';
         more = f(entry, isDir, capture);

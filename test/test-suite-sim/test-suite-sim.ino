@@ -116,10 +116,23 @@ void setup() {
     testApply_sharedChainRemovesTmpEntryOnly,
     testCommit_failureKeepsCommitFile,
     testApply_loseUnappliableMakesFileMissing,
-    testApply_tombstoneRemoveIsRetried
+    testApply_tombstoneRemoveIsRetried,
+    testApply_unknownSharingRemovesNothing,
+    testApply_loseRemovesNothingItCantTell,
+    testApply_loseKeepsAFileSharingItsChain,
+    testApply_loseGoesOnToTheNextFile,
+    testApply_unremovableTombstoneIsntLost,
+    testCommit_failureBlocksNewTxnsUntilBegin,
+    testFsck_txnTwinOfCommitIsRemovedAlone,
+    testFsck_unknownTxnTwinKeepsCommitFile,
+    testFsck_leftoverTwinIsRemovedAlone,
+    testFsck_leftoverOfUnknownSharingIsKept,
+    testFsck_leftoverCommitFileIsKept,
+    testFsck_tornMoveFoundBehindAGap,
+    testFsck_tornMoveCheckFailsWhenItCantTell
   };
 
-  runTestSuiteShowMem(tests, before, nullptr);
+  runTestSuiteShowMem(tests, before, after);
 
 }
 

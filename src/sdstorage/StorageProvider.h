@@ -15,6 +15,7 @@
 #else
   #include <SdFat.h>
 #endif
+#include "ChainSharing.h"
 #include "Transaction.h"
 
 class StorageProvider {
@@ -90,10 +91,15 @@ class StorageProvider {
     // Returns false if the directory couldn't be read.
     bool _listDir(const char* dirName, DirEntryFunction f, void* capture, void* testState = nullptr);
 
-    // Whether both entries exist and start at the same cluster, so they share
-    // one chain, as a rename cut short between its two directory writes leaves
-    // them. Empty files share nothing.
-    bool _shareChain(const char* filename, const char* otherFilename, void* testState = nullptr);
+    // Whether two entries start at the same cluster, so they share one chain.
+    // Params:
+    //   filename      - one entry, file or directory
+    //   otherFilename - the other
+    //   testState     - the mock's state, in the test build
+    // Returns SHARED, SEPARATE (an empty file shares nothing), or UNKNOWN if
+    // either entry couldn't be read: a caller must then remove neither.
+    sdstorage::ChainSharing _getChainSharing(const char* filename, const char* otherFilename,
+                                             void* testState = nullptr);
 
     // Removes an entry, file or directory, and leaves its cluster chain
     // allocated, for an entry that shares its chain with another. SdFat can't,

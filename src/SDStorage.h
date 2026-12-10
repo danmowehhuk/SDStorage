@@ -78,7 +78,8 @@ class SDStorage {
     // What begin() did about saves that a reset or power loss interrupted,
     // in order of severity.
     enum class RecoveryResult : uint8_t {
-      NONE,              // nothing was interrupted
+      NONE,              // no commit needed finishing (unfinished
+                         // transactions are rolled back, unreported)
       FINISHED_COMMITS,  // interrupted commits were finished
       LOST_FILES,        // a commit's change couldn't be applied, so its file
                          // is now missing
@@ -92,8 +93,10 @@ class SDStorage {
      * that a reset or power loss interrupted and rolls back everything else
      * left in the work dir; getRecoveryResult() says what it did. A work dir
      * that can't be cleaned up moves into ~LOST under the root, which
-     * SDStorage never deletes from. Returns false if the card can't be
-     * mounted or the working directories can't be made.
+     * SDStorage never deletes from. Returns false if the root dir is invalid,
+     * the card can't be mounted, the working directories can't be made, or
+     * a work dir that can't be cleaned up can't be moved into ~LOST either
+     * (as when ~LOST/1 to ~LOST/999 all exist).
      */
     bool begin(void* testState = nullptr);
 
@@ -317,7 +320,10 @@ class SDStorage {
     };
 
     /*
-     * Applies the transaction's changes and unlocks the files.
+     * Applies the transaction's changes and unlocks the files. Returns false
+     * if they can't all be applied: errFunction is called, the card is left
+     * for the next begin() to finish, and beginTxn() returns nullptr until
+     * then.
      */
     bool commitTxn(Transaction* txn, void* testState = nullptr) {
       return _txnManager->commitTxn(txn, testState);
@@ -355,20 +361,34 @@ class SDStorage {
      * Recovers what a reset or power loss interrupted: finishes the work dir's
      * commits, then removes everything else in it, rolling back unfinished
      * transactions. A work dir that can't be cleaned up moves into ~LOST.
+     * Params:
+     *   testState - the mock's state, in the test build
      * Returns false only if no work dir can be made.
      */
     bool fsck(void* testState);
 
     // Removes the work dir's entry if a move into ~LOST was cut short, which
-    // leaves the work dir and the last ~LOST/<n> sharing one directory.
-    // Returns false if it couldn't.
+    // leaves the work dir and a ~LOST/<n> sharing one directory.
+    // Params:
+    //   testState - the mock's state, in the test build
+    // Returns false if it couldn't, or couldn't tell whether a move was cut
+    // short.
     bool removeTornWorkDirMove(void* testState);
 
     // Renames the work dir to the lowest unused ~LOST/<n> and makes a new one.
+    // Params:
+    //   testState - the mock's state, in the test build
+    // Returns false if either fails, or ~LOST is full (MAX_LOST_DIRS).
     bool moveWorkDirToLost(void* testState);
 
     // The lowest n from 1 with no ~LOST/<n>, or MAX_LOST_DIRS + 1 if all are used.
     uint16_t getLowestUnusedLostNumber(void* testState);
+
+    // Writes ~LOST/<number>, or the work dir's entry name, as a full path.
+    // Params:
+    //   number or name - the entry
+    //   buffer         - gets the path; FileHelper::MAX_FILENAME_LENGTH long
+    // Returns false if the path doesn't fit.
     bool toLostPath(uint16_t number, char* buffer);
     bool toWorkPath(const char* name, char* buffer);
     void noteRecovery(RecoveryResult result);
@@ -376,6 +396,7 @@ class SDStorage {
     // fsck()'s and purge()'s directory callbacks (see StorageProvider::_listDir).
     static bool finishCommit(const char* name, bool isDir, void* capture);
     static bool removeLeftover(const char* name, bool isDir, void* capture);
+    static bool removeWorkDirIfMovedInto(const char* name, bool isDir, void* capture);
     static bool removeUnlessLost(const char* name, bool isDir, void* capture);
 
     static const uint16_t MAX_LOST_DIRS = 999;

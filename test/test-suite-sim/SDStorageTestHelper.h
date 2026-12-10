@@ -66,6 +66,21 @@ class SDStorageTestHelper {
     bool didLoseFiles(SDStorage* sdStorage) {
       return sdStorage->_txnManager->didLoseFiles();
     }
+    // Runs one of fsck()'s steps on its own. Each returns whether the work
+    // dir is still clean.
+    bool finishCommit(SDStorage* sdStorage, const char* name, void* testState) {
+      SDStorage::RecoveryCapture capture(sdStorage, testState);
+      SDStorage::finishCommit(name, false, &capture);
+      return capture.clean;
+    }
+    bool removeLeftover(SDStorage* sdStorage, const char* name, void* testState) {
+      SDStorage::RecoveryCapture capture(sdStorage, testState);
+      SDStorage::removeLeftover(name, false, &capture);
+      return capture.clean;
+    }
+    bool removeTornWorkDirMove(SDStorage* sdStorage, void* testState) {
+      return sdStorage->removeTornWorkDirMove(testState);
+    }
     const char* getLostDir(SDStorage* sdStorage) {
       return sdStorage->_fileHelper.getLostDir();
     }

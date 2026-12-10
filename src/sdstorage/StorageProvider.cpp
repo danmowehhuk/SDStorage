@@ -211,27 +211,32 @@ bool StorageProvider::_listDir(const char* dirName, DirEntryFunction f, void* ca
   return listed;
 }
 
-bool StorageProvider::_shareChain(const char* filename, const char* otherFilename, void* testState) {
+sdstorage::ChainSharing StorageProvider::_getChainSharing(const char* filename, const char* otherFilename,
+                                                         void* testState) {
   (void)testState;  // used by the test build's mock
+  sdstorage::ChainSharing sharing = sdstorage::ChainSharing::UNKNOWN;
 #if defined(__SDSTORAGE_TEST)
-  (void)filename;
-  (void)otherFilename;
-  return static_cast<MockSdFat::TestState*>(testState)->onShareChainReturn;
+  sharing = _sd.getChainSharing(filename, otherFilename, testState);
 #elif defined(NO_ARDUINO)
   DWORD cluster = 0;
   DWORD otherCluster = 0;
-  return f_getclust(filename, &cluster) == FR_OK && f_getclust(otherFilename, &otherCluster) == FR_OK
-      && cluster != 0 && cluster == otherCluster;
+  if (f_getclust(filename, &cluster) == FR_OK && f_getclust(otherFilename, &otherCluster) == FR_OK) {
+    sharing = cluster != 0 && cluster == otherCluster ? sdstorage::ChainSharing::SHARED
+                                                      : sdstorage::ChainSharing::SEPARATE;
+  }
 #else
   // A cluster's first sector stands in for the cluster: File has no public
   // start cluster.
   File file = _sd.open(filename, O_RDONLY);
   File other = _sd.open(otherFilename, O_RDONLY);
-  bool shared = file && other && file.firstSector() != 0 && file.firstSector() == other.firstSector();
+  if (file && other) {
+    sharing = file.firstSector() != 0 && file.firstSector() == other.firstSector()
+        ? sdstorage::ChainSharing::SHARED : sdstorage::ChainSharing::SEPARATE;
+  }
   file.close();
   other.close();
-  return shared;
 #endif
+  return sharing;
 }
 
 bool StorageProvider::_removeEntryOnly(const char* filename, void* testState) {

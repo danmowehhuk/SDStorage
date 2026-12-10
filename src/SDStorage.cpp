@@ -20,6 +20,7 @@ using namespace SDStorageStrings;
  */
 bool SDStorage::begin(void* testState) {
   bool sdInit = false;
+  _recoveryResult = RecoveryResult::NONE;
   do {
     // Check if there are any additional slashes after the leading '/'
     const char* secondSlash = strchr(_fileHelper.getRootDir() + 1, '/');
@@ -272,7 +273,6 @@ namespace {
 }
 
 bool SDStorage::fsck(void* testState) {
-  _recoveryResult = RecoveryResult::NONE;
   RecoveryCapture capture(this, testState);
   capture.clean = removeTornWorkDirMove(testState);
   // Commits first: removing the other files first would roll back a
@@ -286,6 +286,9 @@ bool SDStorage::fsck(void* testState) {
         && capture.clean;
   }
   bool recovered = capture.clean || moveWorkDirToLost(testState);
+  if (recovered) {
+    _txnManager->_commitUnfinished = false;
+  }
 #if defined(DEBUG)
   if (!recovered) {
     SDStorageHal::println(F("ERROR: SDStorage::fsck() - no usable work dir"));
@@ -308,11 +311,14 @@ bool SDStorage::finishCommit(const char* name, bool isDir, void* capture) {
     SDStorageHal::println(commitPath);
 #endif
     // A rename to the commit name cut short leaves the .txn sharing its chain.
-    // The commit file stays if that entry can't go alone, so nothing frees the
-    // chain both name.
-    bool keepCommitFile = sp._exists(txnPath, c->testState)
-        && sp._shareChain(txnPath, commitPath, c->testState)
-        && !sp._removeEntryOnly(txnPath, c->testState);
+    // The commit file stays if that entry can't go alone, or if it can't tell,
+    // so nothing frees a chain both might name.
+    bool keepCommitFile = false;
+    if (sp._exists(txnPath, c->testState)) {
+      sdstorage::ChainSharing sharing = sp._getChainSharing(txnPath, commitPath, c->testState);
+      keepCommitFile = sharing == sdstorage::ChainSharing::UNKNOWN
+          || (sharing == sdstorage::ChainSharing::SHARED && !sp._removeEntryOnly(txnPath, c->testState));
+    }
     Transaction* txn = new Transaction(&s->_fileHelper, commitPath);
     bool applied = sp._loadFromStream(commitPath, txn, c->testState)
         && s->_txnManager->applyChanges(txn, true, c->testState);
@@ -342,9 +348,18 @@ bool SDStorage::removeLeftover(const char* name, bool /*isDir*/, void* capture) 
   // short; this entry goes alone, and the other frees the chain.
   const char* twinExtension = hasExtension(name, _SDSTORAGE_TXN_TMP_EXTSN) ? _SDSTORAGE_TXN_SCRATCH_EXTSN
       : hasExtension(name, _SDSTORAGE_TXN_SCRATCH_EXTSN) ? _SDSTORAGE_TXN_TMP_EXTSN : nullptr;
-  if (removed && twinExtension && withExtension(path, twinExtension, twinPath, sizeof(twinPath))
-      && sp._exists(twinPath, c->testState) && sp._shareChain(path, twinPath, c->testState)) {
+  bool hasTwin = removed && twinExtension && withExtension(path, twinExtension, twinPath, sizeof(twinPath))
+      && sp._exists(twinPath, c->testState);
+  sdstorage::ChainSharing sharing = hasTwin ? sp._getChainSharing(path, twinPath, c->testState)
+                                            : sdstorage::ChainSharing::SEPARATE;
+  if (hasExtension(name, _SDSTORAGE_TXN_COMMIT_EXTSN)) {
+    // finishCommit() didn't list it, so it's kept for the next begin()
+    removed = false;
+  } else if (removed && sharing == sdstorage::ChainSharing::SHARED) {
     removed = sp._removeEntryOnly(path, c->testState);
+  } else if (removed && sharing == sdstorage::ChainSharing::UNKNOWN) {
+    // Removing it might free its twin's data
+    removed = false;
   } else if (removed) {
     removed = false;
     for (uint8_t attempt = 0; !removed && attempt < TransactionManager::APPLY_ATTEMPTS; attempt++) {
@@ -365,15 +380,33 @@ bool SDStorage::removeLeftover(const char* name, bool /*isDir*/, void* capture) 
 }
 
 bool SDStorage::removeTornWorkDirMove(void* testState) {
-  bool removed = true;
-  uint16_t unused = getLowestUnusedLostNumber(testState);
-  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
-  if (unused > 1 && toLostPath(unused - 1, lostPath)
-      && _storageProvider._shareChain(_fileHelper.getWorkDir(), lostPath, testState)) {
-    removed = _storageProvider._removeEntryOnly(_fileHelper.getWorkDir(), testState)
-        && createWorkingDirs(testState);
-  }
+  RecoveryCapture capture(this, testState);
+  const char* lostDir = _fileHelper.getLostDir();
+  bool removed = !_storageProvider._exists(lostDir, testState)
+      || (_storageProvider._listDir(lostDir, removeWorkDirIfMovedInto, &capture, testState) && capture.clean);
   return removed;
+}
+
+bool SDStorage::removeWorkDirIfMovedInto(const char* name, bool isDir, void* capture) {
+  RecoveryCapture* c = static_cast<RecoveryCapture*>(capture);
+  SDStorage* s = c->storage;
+  StorageProvider& sp = s->_storageProvider;
+  const char* workDir = s->_fileHelper.getWorkDir();
+  bool more = true;
+  if (isDir) {
+    char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+    int n = snprintf_P(lostPath, sizeof(lostPath), PATH_FORMAT, s->_fileHelper.getLostDir(), name);
+    sdstorage::ChainSharing sharing = n > 0 && n < static_cast<int>(sizeof(lostPath))
+        ? sp._getChainSharing(workDir, lostPath, c->testState) : sdstorage::ChainSharing::UNKNOWN;
+    if (sharing == sdstorage::ChainSharing::SHARED) {
+      c->clean = sp._removeEntryOnly(workDir, c->testState) && s->createWorkingDirs(c->testState);
+      more = false;
+    } else if (sharing == sdstorage::ChainSharing::UNKNOWN) {
+      c->clean = false;
+      more = false;
+    }
+  }
+  return more;
 }
 
 bool SDStorage::moveWorkDirToLost(void* testState) {
@@ -388,8 +421,12 @@ bool SDStorage::moveWorkDirToLost(void* testState) {
     noteRecovery(RecoveryResult::MOVED_WORK_DIR);
   }
 #if defined(DEBUG)
-  SDStorageHal::print(F("SDStorage::fsck() - work dir moved to "));
-  SDStorageHal::println(moved ? lostPath : "(failed)");
+  if (moved) {
+    SDStorageHal::print(F("SDStorage::fsck() - work dir moved to "));
+    SDStorageHal::println(lostPath);
+  } else {
+    SDStorageHal::println(F("SDStorage::fsck() - couldn't move the work dir into ~LOST"));
+  }
 #endif
   return moved;
 }

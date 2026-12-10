@@ -26,6 +26,8 @@ bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
     SDStorageHal::print(F("ERROR: TransactionManager::commitTxn"));
     SDStorageHal::println(renamed ? F(" - left for fsck to finish") : F(" - left for fsck to roll back"));
 #endif
+    // The commit file may yet be applied over a later save of the same files
+    _commitUnfinished = true;
     if (_errFunction != nullptr) _errFunction();
     delete txn;
   }
@@ -203,15 +205,32 @@ bool TransactionManager::applyChange(StorageProvider* storageProvider, const cha
     applied = true;
   } else if (!storageProvider->_exists(filename, testState)) {
     applied = storageProvider->_rename(tmpFilename, filename, testState);
-  } else if (storageProvider->_shareChain(tmpFilename, filename, testState)) {
-    // A rename cut short: filename already holds the new data, and removing
-    // it would free that data
-    applied = storageProvider->_removeEntryOnly(tmpFilename, testState);
   } else {
-    applied = storageProvider->_remove(filename, testState)
-        && storageProvider->_rename(tmpFilename, filename, testState);
+    sdstorage::ChainSharing sharing = storageProvider->_getChainSharing(tmpFilename, filename, testState);
+    if (sharing == sdstorage::ChainSharing::SHARED) {
+      // A rename cut short: filename already holds the new data, and removing
+      // it would free that data
+      applied = storageProvider->_removeEntryOnly(tmpFilename, testState);
+    } else if (sharing == sdstorage::ChainSharing::SEPARATE) {
+      applied = storageProvider->_remove(filename, testState)
+          && storageProvider->_rename(tmpFilename, filename, testState);
+    }
+    // UNKNOWN: removing either might free the other's data, so neither goes
   }
   return applied;
+}
+
+bool TransactionManager::makeMissing(StorageProvider* storageProvider, const char* filename,
+                                     const char* tmpFilename, void* testState) {
+  bool missing = !storageProvider->_exists(filename, testState);
+  if (!missing) {
+    bool separate = strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) == 0
+        || !storageProvider->_exists(tmpFilename, testState)
+        || storageProvider->_getChainSharing(tmpFilename, filename, testState) == sdstorage::ChainSharing::SEPARATE;
+    missing = separate && (storageProvider->_remove(filename, testState)
+                           || storageProvider->_removeEntryOnly(filename, testState));
+  }
+  return missing;
 }
 
 bool TransactionManager::applyChanges(Transaction* txn, bool loseUnappliable, void* testState) {
@@ -227,15 +246,16 @@ bool TransactionManager::applyChanges(Transaction* txn, bool loseUnappliable, vo
       }
       applied = applyChange(sp, filename, tmpFilename, c->ts);
     }
-    // A file that shares its chain with its tmp file already holds the new
-    // data; removing it would lose that, so it's left for the caller.
-    if (!applied && c->loseUnappliable && !sp->_shareChain(tmpFilename, filename, c->ts)) {
-      applied = !sp->_exists(filename, c->ts) || sp->_remove(filename, c->ts)
-          || sp->_removeEntryOnly(filename, c->ts);
-      c->lostFiles = c->lostFiles || applied;
+    if (!applied && c->loseUnappliable) {
+      applied = makeMissing(sp, filename, tmpFilename, c->ts);
+      // A delete that leaves the file missing did what it was asked
+      bool lost = applied && strcmp_P(tmpFilename, _SDSTORAGE_TOMBSTONE) != 0;
+      c->lostFiles = c->lostFiles || lost;
 #if defined(DEBUG)
-      SDStorageHal::print(F("Change couldn't be applied, file lost: "));
-      SDStorageHal::println(filename);
+      if (lost) {
+        SDStorageHal::print(F("Change couldn't be applied, file lost: "));
+        SDStorageHal::println(filename);
+      }
 #endif
     }
     if (!applied) {
@@ -245,7 +265,8 @@ bool TransactionManager::applyChanges(Transaction* txn, bool loseUnappliable, vo
 #endif
       c->success = false;
     }
-    return applied;
+    // Losing what can't be applied, every other change still gets its chance
+    return applied || c->loseUnappliable;
   };
 
   TransactionCapture capture(_storageProvider, testState);
