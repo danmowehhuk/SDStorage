@@ -95,6 +95,7 @@ void setup() {
     testExists_absentFile,
     testMkdir,
     testSaveLoadErase,
+    testLoad_statusesOnCard,
     testCreateFile_empty,
     testCreateFile_inDirectory,
     testSimpleStorage,

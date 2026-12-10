@@ -19,6 +19,7 @@
 #include <StreamableDTO.h>
 #include <StreamableManager.h>
 #include "sdstorage/FileHelper.h"
+#include "sdstorage/FileStatus.h"
 #include "sdstorage/IndexManager.h"
 #include "sdstorage/SequenceManager.h"
 #include "sdstorage/SimpleSDStorage.h"
@@ -119,8 +120,23 @@ class SDStorage {
     bool mkdir(const char* dirName, bool isDirNamePmem = false, void* testState = nullptr);
     bool mkdir(const FlashStr* dirName, void* testState = nullptr);
     bool mkdir_P(const char* dirName, void* testState = nullptr);
-    bool load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false, void* testState = nullptr, Transaction* txn = nullptr);
-    bool load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr, Transaction* txn = nullptr);
+
+    // Loads a DTO from a file. In a transaction that has already written
+    // the file, it loads the transaction's copy.
+    // Params:
+    //   filename       - the file's name
+    //   dto            - gets the file's contents; untouched if it's MISSING
+    //   isFilenamePmem - whether filename is in PROGMEM
+    //   testState      - the mock's state, in the test build
+    //   txn            - the transaction to read through, or nullptr
+    // Returns OK, MISSING, DAMAGED (its checksum line is missing or wrong),
+    // REJECTED (it's whole but the DTO refused it) or UNREADABLE (a bad name,
+    // or the card couldn't open it).
+    sdstorage::FileStatus load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false,
+                               void* testState = nullptr, Transaction* txn = nullptr);
+    sdstorage::FileStatus load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr,
+                               Transaction* txn = nullptr);
+
     bool save(const char* filename, StreamableDTO* dto, Transaction* txn = nullptr, bool isFilenamePmem = false);
     bool save(void* testState, const char* filename, StreamableDTO* dto, Transaction* txn = nullptr, bool isFilenamePmem = false);
     bool save(const FlashStr* filename, StreamableDTO* dto, Transaction* txn = nullptr);

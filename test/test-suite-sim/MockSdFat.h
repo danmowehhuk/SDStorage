@@ -119,6 +119,8 @@ class MockSdFat {
       char* writeTextFilenameCaptor = nullptr;
       bool onWriteTextFails = false;
       bool onWriteFileFails = false;
+      // Makes loadFileStream() fail, as opening a file the card can't read does
+      bool onLoadFileFails = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -255,8 +257,7 @@ class MockSdFat {
       if (ts->loadFilenameCaptor) free(ts->loadFilenameCaptor);
       ts->loadFilenameCaptor = nullptr;
       ts->loadFilenameCaptor = strdup(filename);
-      StringStream* ss = new StringStream(ts->onLoadData);
-      return ss;
+      return ts->onLoadFileFails ? nullptr : new StringStream(ts->onLoadData);
     };
 
     bool isDirectory(const char* filename, void* testState) {

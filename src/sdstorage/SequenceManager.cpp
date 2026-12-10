@@ -37,7 +37,7 @@ uint64_t SequenceManager::loadStoredValue(const char* seqFilename, void* testSta
   if (!_storageProvider->_exists(seqFilename, testState)) return 0;
   *fileExists = true;
   SequenceValue val;
-  if (!_storageProvider->_loadFromStream(seqFilename, &val, testState) || val.value == 0) {
+  if (_storageProvider->_loadFromStream(seqFilename, &val, testState) != FileStatus::OK || val.value == 0) {
     *anomalous = true;
     return 0;
   }

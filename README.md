@@ -70,7 +70,7 @@ SDStorage never deletes anything in `~LOST`, and `purge()` keeps it.
 
 With SdFat (the Arduino build), SDStorage can't undo every rename a reset cut short. Such a rename can leave a file in `~LOST` sharing its data with a live file. Run a disk check (`chkdsk` or `fsck`) on the card before deleting anything from `~LOST`. The bare-AVR build (`NO_ARDUINO`) undoes them.
 
-**Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()`, a `SimpleSDStorage` read, a sequence read (which calls `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
+**Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()` (which reports `DAMAGED`), a `SimpleSDStorage` read, a sequence read (which calls `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
 
 Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
 
@@ -90,11 +90,17 @@ if (sdStorage.save(filename, &config)) {
 }
 ```
 
-**Loading a DTO:** To retrieve data, use `load(filename, dto)`. Provide the same file name and a DTO object to load into:
+**Loading a DTO:** To retrieve data, use `load(filename, dto)`. Provide the same file name and a DTO object to load into. It returns a `sdstorage::FileStatus`:
+
+- `OK`: the file was read whole into the DTO.
+- `MISSING`: there's no such file; the DTO is untouched.
+- `DAMAGED`: its checksum line is missing or doesn't match (see Checksums).
+- `REJECTED`: the file is whole, but the DTO refused it (a different type, a version it no longer reads, or content its `parseLine()` or `afterLoad()` refused).
+- `UNREADABLE`: a bad file name, or the card couldn't open the file.
 
 ```cpp
 StreamableDTO configCopy;
-if (sdStorage.load(filename, &configCopy)) {
+if (sdStorage.load(filename, &configCopy) == sdstorage::FileStatus::OK) {
     Serial.println(F("DTO loaded!"));
     Serial.println(configCopy.get("deviceName"));  // Should print "SensorA"
     Serial.println(configCopy.get("threshold"));   // Should print "42"

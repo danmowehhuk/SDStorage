@@ -63,26 +63,24 @@ bool SDStorage::createWorkingDirs(void* testState) {
  * Populates the DTO with data read from a file (after prepending the root dir
  * on the filename if necessary)
  */
-bool SDStorage::load(const char* filename, StreamableDTO* dto, bool isFilenamePmem, void* testState, Transaction* txn) {
+sdstorage::FileStatus SDStorage::load(const char* filename, StreamableDTO* dto, bool isFilenamePmem,
+                                     void* testState, Transaction* txn) {
   FileHelper::Filename fname(filename, isFilenamePmem);
   char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
-  bool result = false;
-  do {
-    if (!_fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)) break;
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (_fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)) {
     const char* readSource = resolvedFilename;
     if (txn != nullptr) {
       char* staged = _txnManager->getReadSource(txn, resolvedFilename, testState);
       if (staged) readSource = staged;
     }
-    if (_storageProvider._exists(readSource, testState)) {
-      if (!_storageProvider._loadFromStream(readSource, dto, testState)) break;
-    }
-    result = true;
-  } while (false);
-  return result;
+    status = _storageProvider._exists(readSource, testState)
+        ? _storageProvider._loadFromStream(readSource, dto, testState) : sdstorage::FileStatus::MISSING;
+  }
+  return status;
 }
 
-bool SDStorage::load(const FlashStr* filename, StreamableDTO* dto, void* testState, Transaction* txn) {
+sdstorage::FileStatus SDStorage::load(const FlashStr* filename, StreamableDTO* dto, void* testState, Transaction* txn) {
   return load(reinterpret_cast<const char*>(filename), dto, true, testState, txn);
 }
 
@@ -321,7 +319,7 @@ bool SDStorage::finishCommit(const char* name, bool isDir, void* capture) {
           || (sharing == sdstorage::ChainSharing::SHARED && !sp._removeEntryOnly(txnPath, c->testState));
     }
     Transaction* txn = new Transaction(&s->_fileHelper, commitPath);
-    bool applied = sp._loadFromStream(commitPath, txn, c->testState)
+    bool applied = sp._loadFromStream(commitPath, txn, c->testState) == sdstorage::FileStatus::OK
         && s->_txnManager->applyChanges(txn, true, c->testState);
     if (applied) {
       s->noteRecovery(s->_txnManager->didLoseFiles() ? RecoveryResult::LOST_FILES

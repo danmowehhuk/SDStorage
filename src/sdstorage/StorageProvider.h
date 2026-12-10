@@ -16,6 +16,7 @@
   #include <SdFat.h>
 #endif
 #include "ChainSharing.h"
+#include "FileStatus.h"
 #include "Transaction.h"
 
 class StorageProvider {
@@ -64,7 +65,14 @@ class StorageProvider {
      */
     bool _exists(const char* filename, void* testState = nullptr);
     bool _mkdir(const char* filename, void* testState = nullptr);
-    bool _loadFromStream(const char* filename, StreamableDTO* dto, void* testState = nullptr);
+    // Loads a DTO from a file, checking its checksum line.
+    // Params:
+    //   filename  - the file's absolute name
+    //   dto       - gets the file's contents
+    //   testState - the mock's state, in the test build
+    // Returns OK, DAMAGED (checked first, so damage that also upsets the DTO
+    // reads as damage), REJECTED, or UNREADABLE if it couldn't be opened.
+    sdstorage::FileStatus _loadFromStream(const char* filename, StreamableDTO* dto, void* testState = nullptr);
     bool _writeToStream(const char* filename, StreamableDTO* dto, void* testState = nullptr);
     bool _writeTxnToStream(const char* filename, Transaction* txn, void* testState = nullptr);
     bool _isDir(const char* filename, void* testState = nullptr);

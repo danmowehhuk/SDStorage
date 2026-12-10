@@ -256,28 +256,37 @@ bool StorageProvider::_removeEntryOnly(const char* filename, void* testState) {
 #endif
 }
 
-bool StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {
+sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* src = nullptr;
 #if defined(__SDSTORAGE_TEST)
   src = _sd.loadFileStream(filename, testState);
 #elif defined(NO_ARDUINO)
   File file;
-  file.open(filename, FA_READ);
-  src = &file;
+  if (file.open(filename, FA_READ)) {
+    src = &file;
+  }
 #else
   File file = _sd.open(filename, FILE_READ);
-  src = &file;
+  if (file) {
+    src = &file;
+  }
 #endif
-  ChecksumReader reader(src);
-  bool result = _streams.load(&reader, dto) && reader.verify();
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (src) {
+    ChecksumReader reader(src);
+    bool loaded = _streams.load(&reader, dto);
+    // verify() reads whatever the DTO left, so it runs either way
+    bool verified = reader.verify();
+    status = !verified ? sdstorage::FileStatus::DAMAGED
+        : !loaded ? sdstorage::FileStatus::REJECTED : sdstorage::FileStatus::OK;
+  }
 #if defined(__SDSTORAGE_TEST)
-  StringStream* ss = static_cast<StringStream*>(src);
-  delete ss;
+  delete static_cast<StringStream*>(src);
 #else
   file.close();
 #endif
-  return result;
+  return status;
 }
 
 bool StorageProvider::_writeToStream(const char* filename, StreamableDTO* dto, void* testState) {

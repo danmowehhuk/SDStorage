@@ -19,6 +19,7 @@ SDStorage* sdStorage = nullptr;
 bool beginSuccess = false;
 
 using namespace SDStorageStrings;
+using sdstorage::FileStatus;
 
 #ifdef NO_ARDUINO
 using BareMetalHAL::delay;
@@ -447,7 +448,7 @@ void testLoadFile(TestInvocation* t) {
 
   ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
-  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts), F("Load failed"));
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::OK, F("Load failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
 }
 
@@ -464,7 +465,7 @@ void testLoadFile_withTxn_readsStagedEdit(TestInvocation* t) {
   ts.onExistsReturn[3] = true; // load's own exists() check on the resolved readSource (the tmp file)
   ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   StreamableDTO dto;
-  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts, txn), F("Load with txn failed"));
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts, txn) == FileStatus::OK, F("Load with txn failed"));
   t->verifyEqual(dto.get(F("foo")), F("bar"));
   t->verify(endsWith(ts.loadFilenameCaptor, F(".tmp")), F("Should have loaded from this transaction's staged tmp file, not the original"));
 
@@ -2313,7 +2314,8 @@ void testLoad_rejectsDamagedFile(TestInvocation* t) {
   ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
   ts.onLoadData[5] = 'c';
   StreamableDTO dto;
-  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a damaged file should fail"));
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::DAMAGED,
+      F("load() of a damaged file should report DAMAGED"));
 }
 
 void testLoad_rejectsFileWithoutTrailer(TestInvocation* t) {
@@ -2322,8 +2324,63 @@ void testLoad_rejectsFileWithoutTrailer(TestInvocation* t) {
   ts.onExistsReturn[0] = true; // myFile.dat exists
   ts.onLoadData = strdup(F("foo=bar\nbaz=qux\n"));
   StreamableDTO dto;
-  t->verify(!sdStorage->load(F("myFile.dat"), &dto, &ts), F("load() of a file without a trailer should fail"));
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::DAMAGED,
+      F("load() of a file without a trailer should report DAMAGED"));
 }
+
+// Refuses whatever it loads, as a DTO does whose content it can't accept.
+class RefusingDTO : public StreamableDTO {
+  protected:
+    bool afterLoad() override { return false; };
+};
+
+
+void testLoad_missingFileIsMissing(TestInvocation* t) {
+  t->setName(F("load() of a missing file reports MISSING and leaves the DTO alone"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false; // myFile.dat doesn't exist
+  StreamableDTO dto;
+  dto.put("foo", "kept");
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::MISSING, F("expected MISSING"));
+  t->verify(dto.get("foo") && strcmp(dto.get("foo"), "kept") == 0, F("the DTO changed"));
+}
+
+void testLoad_dtoRefusalIsRejected(TestInvocation* t) {
+  t->setName(F("load() of a whole file the DTO refuses reports REJECTED"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
+  RefusingDTO dto;
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::REJECTED, F("expected REJECTED"));
+}
+
+void testLoad_damagedAndUnparseableIsDamaged(TestInvocation* t) {
+  t->setName(F("load() of a damaged file the DTO also refuses reports DAMAGED"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadData = helper.withTrailer(F("foo=bar\n"));
+  ts.onLoadData[5] = 'c';
+  RefusingDTO dto;
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::DAMAGED, F("expected DAMAGED"));
+}
+
+void testLoad_unreadableFile(TestInvocation* t) {
+  t->setName(F("load() of a file that can't be opened reports UNREADABLE"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myFile.dat exists
+  ts.onLoadFileFails = true;
+  StreamableDTO dto;
+  t->verify(sdStorage->load(F("myFile.dat"), &dto, &ts) == FileStatus::UNREADABLE, F("expected UNREADABLE"));
+}
+
+void testLoad_badNameIsUnreadable(TestInvocation* t) {
+  t->setName(F("load() of a name that isn't a valid 8.3 name reports UNREADABLE"));
+  MockSdFat::TestState ts;
+  StreamableDTO dto;
+  t->verify(sdStorage->load(F("muchtoolongname.dat"), &dto, &ts) == FileStatus::UNREADABLE,
+      F("expected UNREADABLE"));
+}
+
 
 void testSave_writesTrailer(TestInvocation* t) {
   t->setName(F("save() ends the file with its checksum"));
