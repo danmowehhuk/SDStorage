@@ -380,7 +380,7 @@ void testCommitTransaction_happyPath(TestInvocation* t) {
   ts.onRemoveReturn = true; // .cmt file removed
   t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
   t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat not written"));
-  t->verify(contains(ts.removeCaptor, F(".cmt")) != -1, F(".cmt file should have been last to remove"));
+  t->verify(contains(ts.removeCaptor, F(".cmt")), F(".cmt file should have been last to remove"));
 }
 
 void testCommitTransaction_failure(TestInvocation* t) {
@@ -1760,6 +1760,110 @@ void testListDir_stopsWhenFunctionReturnsFalse(TestInvocation *t) {
   capture.maxNames = 1;
   t->verify(helper.listDir(sdStorage, "/TESTROOT/~WORK", captureName, &capture, &ts), F("_listDir failed"));
   t->verifyEqual(capture.names, F("A.TMP|"));
+}
+
+
+
+// Begins a transaction on a new file, as testCommitTransaction_happyPath does.
+Transaction* beginNewFileTxn(MockSdFat::TestState* ts) {
+  ts->onExistsReturn[0] = false; // newFile.dat does not exist (new file)
+  ts->onExistsReturn[1] = true; // /TESTROOT exists
+  ts->onIsDirectoryReturn = true; // /TESTROOT is a directory
+  ts->onExistsReturn[2] = false; // newFile's tmp file does not exist yet
+  return sdStorage->beginTxn(ts, "newFile.dat");
+}
+
+void testApply_retriesAFailedRename(TestInvocation* t) {
+  t->setName(F("Applying a commit retries a rename that fails once"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturns[0] = true; // .txn to .cmt
+  ts.onRenameReturns[1] = false; // tmp to newFile.dat, first try
+  ts.renameReturnsCount = 2;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verifyEqual(ts.renameNewCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat not written"));
+}
+
+void testApply_sharedChainRemovesTmpEntryOnly(TestInvocation* t) {
+  t->setName(F("Applying a commit whose rename already happened removes only the tmp entry"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onShareChainReturn = true;
+  ts.onRemoveEntryOnlyReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(contains(ts.removeEntryOnlyCaptor, F("~WORK")), F("the tmp entry wasn't removed"));
+  t->verify(contains(ts.renameNewCaptor, F(".cmt")), F("the tmp file shouldn't have been renamed"));
+  t->verify(ts.removeCallCount == 1, F("only the .cmt file should have been removed"));
+}
+
+void testCommit_failureKeepsCommitFile(TestInvocation* t) {
+  t->setName(F("A commit that fails part way keeps its commit file"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturns[0] = true; // .txn to .cmt
+  ts.renameReturnsCount = 1;
+  ts.onRenameReturn = false; // tmp to newFile.dat never works
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->commitTxn(txn, &ts), F("commitTxn should have failed"));
+  t->verify(errThrown, F("Expected errFunction to be invoked"));
+  t->verify(!contains(ts.removeCaptor, F(".cmt")), F("the .cmt file was removed"));
+}
+
+void testApply_loseUnappliableMakesFileMissing(TestInvocation* t) {
+  t->setName(F("Applying with loseUnappliable makes a file that can't be applied missing"));
+  MockSdFat::TestState ts;
+  Transaction* txn = beginNewFileTxn(&ts);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturn = false;
+  ts.onRemoveReturn = true;
+  t->verify(helper.applyChanges(sdStorage, txn, true, &ts), F("applyChanges failed"));
+  t->verify(helper.didLoseFiles(sdStorage), F("didLoseFiles() should be true"));
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/newFile.dat"), F("newFile.dat wasn't removed"));
+  delete txn;
+}
+
+void testApply_tombstoneRemoveIsRetried(TestInvocation* t) {
+  t->setName(F("Applying a commit retries a delete that fails once"));
+  errThrown = false;
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // file1.dat exists for txn
+  ts.onExistsReturn[1] = false; // file1's temp file does not exist yet
+  ts.onExistsReturn[2] = true; // file1.dat exists for erase
+  Transaction* txn = sdStorage->beginTxn(&ts, F("file1.dat"));
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage->erase(&ts, F("file1.dat"), txn), F("erase call failed"));
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturns[0] = false; // file1.dat, first try
+  ts.removeReturnsCount = 1;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->commitTxn(txn, &ts), F("commitTxn failed"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  t->verify(ts.removeCallCount == 3, F("expected two tries at file1.dat, then the .cmt file"));
 }
 
 

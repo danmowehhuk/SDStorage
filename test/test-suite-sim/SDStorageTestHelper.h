@@ -60,6 +60,12 @@ class SDStorageTestHelper {
                  void* capture, void* testState) {
       return sdStorage->_storageProvider._listDir(dirName, f, capture, testState);
     }
+    bool applyChanges(SDStorage* sdStorage, Transaction* txn, bool loseUnappliable, void* testState) {
+      return sdStorage->_txnManager->applyChanges(txn, loseUnappliable, testState);
+    }
+    bool didLoseFiles(SDStorage* sdStorage) {
+      return sdStorage->_txnManager->didLoseFiles();
+    }
     char* getSeqDir(SDStorage* sdStorage) {
       return sdStorage->_fileHelper.getSeqDir();
     };

@@ -296,7 +296,7 @@ bool SDStorage::fsck() {
         SDStorageHal::print(F("  Applying finalized transaction: "));
         SDStorageHal::print(filename);
 #endif
-        if (!_txnManager->applyChanges(txn)) {
+        if (!_txnManager->applyChanges(txn, false)) {
 #if (defined(DEBUG))
           SDStorageHal::println(F(" - FAILED"));
 #endif
@@ -419,7 +419,7 @@ bool SDStorage::fsck() {
         SDStorageHal::print(F("  Applying finalized transaction: "));
         SDStorageHal::print(filename);
 #endif
-        if (!_txnManager->applyChanges(txn)) {
+        if (!_txnManager->applyChanges(txn, false)) {
 #if (defined(DEBUG))
           SDStorageHal::println(F(" - FAILED"));
 #endif

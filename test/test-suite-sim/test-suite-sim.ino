@@ -108,7 +108,12 @@ void setup() {
     testIdxPrefixSearch_largeIndexEmptyPrefix,
     testIdxPrefixSearch_largeIndexPrefixIsKey,
     testListDir_callsForEachName,
-    testListDir_stopsWhenFunctionReturnsFalse
+    testListDir_stopsWhenFunctionReturnsFalse,
+    testApply_retriesAFailedRename,
+    testApply_sharedChainRemovesTmpEntryOnly,
+    testCommit_failureKeepsCommitFile,
+    testApply_loseUnappliableMakesFileMissing,
+    testApply_tombstoneRemoveIsRetried
   };
 
   runTestSuiteShowMem(tests, before, nullptr);

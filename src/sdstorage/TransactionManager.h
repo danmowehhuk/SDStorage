@@ -30,6 +30,7 @@ class TransactionManager {
 
   private:
     void (*_errFunction)();
+    bool _lostFiles = false;
     FileHelper* _fileHelper;
     StorageProvider* _storageProvider;
 
@@ -88,7 +89,29 @@ class TransactionManager {
     // `filename` isn't part of this transaction (mirrors getTmpFilename).
     char* getReadSource(Transaction* txn, const char* filename, void* testState, bool isPmem = false);
     void cleanupTxn(Transaction* txn, void* testState = nullptr);
-    bool applyChanges(Transaction* txn, void* testState = nullptr);
+    // How many times each step of applying a commit is tried, and the wait
+    // between tries: a card can fail an operation once and then succeed.
+    static const uint8_t APPLY_ATTEMPTS = 3;
+    static const uint16_t APPLY_RETRY_DELAY_MS = 50;
+
+    // Applies a committed transaction's changes, retrying each one. Safe to
+    // run again on a commit that was cut short.
+    // Params:
+    //   txn             - the committed transaction
+    //   loseUnappliable - true to make a file whose change can't be applied
+    //                     read as missing and carry on with the others; false
+    //                     to stop at the first change that can't be applied
+    //   testState       - the mock's state, in the test build
+    // Returns true if every change was applied or its file made missing.
+    bool applyChanges(Transaction* txn, bool loseUnappliable, void* testState = nullptr);
+
+    // Whether the last applyChanges() made any file missing.
+    bool didLoseFiles() const { return _lostFiles; }
+
+    // Tries once to apply one change, checking first what an earlier try
+    // left: the change may be done already, or half done.
+    static bool applyChange(StorageProvider* storageProvider, const char* filename,
+                            const char* tmpFilename, void* testState);
     bool finalizeTxn(Transaction* txn, bool autoCommit, bool success, void* testState);
 
     // For passing data in/out of Transaction-related lambda functions
@@ -96,6 +119,8 @@ class TransactionManager {
       StorageProvider* storageProvider;
       void* ts;
       bool success = true;
+      bool loseUnappliable = false;
+      bool lostFiles = false;
       TransactionCapture(StorageProvider* storageProvider, void* testState):
           storageProvider(storageProvider), ts(testState) {};
     };
@@ -103,6 +128,7 @@ class TransactionManager {
     friend class SDStorage;
     friend class IndexManager;
     friend class SequenceManager;
+    friend class SDStorageTestHelper;
 
 };
 
