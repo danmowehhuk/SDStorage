@@ -89,10 +89,11 @@ class MockSdFat {
       bool onShareChainReturn = false;
       bool onRemoveEntryOnlyReturn = false;
       char* removeEntryOnlyCaptor = nullptr;
-      // The names listDir() reports, one per line; nullptr is an empty
-      // directory.
+      // The names listDir() reports, one per line, a directory's ending in
+      // '/'; nullptr is an empty directory.
       char* onListDirNames = nullptr;
       bool onRemoveTreeReturn = false;
+      uint8_t removeTreeCallCount = 0;
       bool onRenameReturn = false;
       uint8_t mkdirCallCount = 0;
       char* mkdirCaptor = nullptr;
@@ -186,6 +187,7 @@ class MockSdFat {
       TestState* ts = static_cast<TestState*>(testState);
       if (ts->removeTreeCaptor) free(ts->removeTreeCaptor);
       ts->removeTreeCaptor = strdup(dirName);
+      ts->removeTreeCallCount++;
       return ts->onRemoveTreeReturn;
     };
 
@@ -216,12 +218,15 @@ class MockSdFat {
       for (const char* name = ts->onListDirNames; more && name && *name; ) {
         const char* end = strchr(name, '\n');
         size_t length = end ? static_cast<size_t>(end - name) : strlen(name);
+        const char* next = end ? end + 1 : name + length;
+        bool isDir = length > 0 && name[length - 1] == '/';
+        if (isDir) length--;
         char entry[13];
         if (length >= sizeof(entry)) length = sizeof(entry) - 1;
         memcpy(entry, name, length);
         entry[length] = '\0';
-        more = f(entry, false, capture);
-        name = end ? end + 1 : name + length;
+        more = f(entry, isDir, capture);
+        name = next;
       }
       return true;
     };

@@ -51,22 +51,52 @@ void testBegin(TestInvocation* t) {
 }
 
 void testPurge(TestInvocation* t) {
-  t->setName(F("purge() removes the root, then recreates it"));
+  t->setName(F("purge() removes everything under the root, then recreates the working dirs"));
   MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~IDX/\n~SEQ/\nA.DAT\n");
   ts.onRemoveTreeReturn = true;
+  ts.onRemoveReturn = true;
   ts.onExistsAlways = true;
   ts.onExistsAlwaysReturn = false;
   t->verify(sdStorage->purge(&ts), F("purge failed"));
-  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT"));
+  t->verify(ts.removeTreeCallCount == 3, F("expected three directories removed"));
+  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT/~SEQ"));
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/A.DAT"));
   t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/~SEQ"));
 }
 
 void testPurge_removeFails(TestInvocation* t) {
-  t->setName(F("purge() fails if the root can't be removed"));
+  t->setName(F("purge() fails if something under the root can't be removed"));
   MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n");
   ts.onRemoveTreeReturn = false;
   t->verify(!sdStorage->purge(&ts), F("purge should fail"));
   t->verify(ts.mkdirCaptor == nullptr, F("nothing should be recreated"));
+}
+
+void testPurge_keepsLostDir(TestInvocation* t) {
+  t->setName(F("purge() keeps ~LOST"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~IDX/\n~LOST/\nA.DAT\n");
+  ts.onRemoveTreeReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = false;
+  t->verify(sdStorage->purge(&ts), F("purge failed"));
+  t->verify(ts.removeTreeCallCount == 2, F("expected only ~WORK and ~IDX removed"));
+  t->verifyEqual(ts.removeTreeCaptor, F("/TESTROOT/~IDX"));
+}
+
+void testBegin_noRecoveryOnEmptyWorkDir(TestInvocation* t) {
+  t->setName(F("begin() with an empty work dir recovers nothing"));
+  t->verify(beginSuccess, F("begin() failed"));
+  t->verify(sdStorage->getRecoveryResult() == SDStorage::RecoveryResult::NONE,
+      F("expected RecoveryResult::NONE"));
+}
+
+void testGetLostDir(TestInvocation* t) {
+  t->setName(F("The lost-and-found dir is under the root"));
+  t->verifyEqual(helper.getLostDir(sdStorage), F("/TESTROOT/~LOST"));
 }
 
 void testConstructor(TestInvocation* t) {

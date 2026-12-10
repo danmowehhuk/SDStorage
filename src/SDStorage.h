@@ -75,17 +75,34 @@ class SDStorage {
     SDStorage(const SDStorage&) = delete;
     SDStorage& operator=(const SDStorage&) = delete;
 
+    // What begin() did about saves that a reset or power loss interrupted,
+    // in order of severity.
+    enum class RecoveryResult : uint8_t {
+      NONE,              // nothing was interrupted
+      FINISHED_COMMITS,  // interrupted commits were finished
+      LOST_FILES,        // a commit's change couldn't be applied, so its file
+                         // is now missing
+      MOVED_WORK_DIR     // the work dir couldn't be cleaned up, so it moved
+                         // into the lost-and-found dir: the card is damaged
+    };
+
     /*
-     * Initialize the SDStorage system, creating the root directory and 
-     * other working directories if they don't exist. Also checks the 
-     * file system state and cleans up any incomplete transactions. Returns
-     * false if any of this fails.
+     * Initialize the SDStorage system, creating the root directory and
+     * other working directories if they don't exist. Also finishes commits
+     * that a reset or power loss interrupted and rolls back everything else
+     * left in the work dir; getRecoveryResult() says what it did. A work dir
+     * that can't be cleaned up moves into ~LOST under the root, which
+     * SDStorage never deletes from. Returns false if the card can't be
+     * mounted or the working directories can't be made.
      */
     bool begin(void* testState = nullptr);
 
+    // What the last begin() recovered.
+    RecoveryResult getRecoveryResult() const { return _recoveryResult; }
+
     /*
-     * Deletes everything under the root directory, then recreates the
-     * working directories, leaving an empty root. Meant for test suites
+     * Deletes everything under the root directory except ~LOST, then
+     * recreates the working directories. Meant for test suites
      * that start from a known state; call it after begin(), with no
      * transaction open. Returns false if any of this fails.
      */
@@ -324,13 +341,44 @@ class SDStorage {
     TransactionManager* _txnManager = nullptr;
     IndexManager* _idxManager = nullptr;
     SequenceManager* _seqManager = nullptr;
+    RecoveryResult _recoveryResult = RecoveryResult::NONE;
+
+    // For passing data to fsck()'s and purge()'s directory callbacks.
+    struct RecoveryCapture {
+      SDStorage* storage;
+      void* testState;
+      bool clean = true;
+      RecoveryCapture(SDStorage* storage, void* testState): storage(storage), testState(testState) {};
+    };
 
     /*
-     * Cleans up the _workDir on initialization in case any transactions were
-     * left after a power interruption. Finalized transactions are completed, and
-     * all others are rolled back.
+     * Recovers what a reset or power loss interrupted: finishes the work dir's
+     * commits, then removes everything else in it, rolling back unfinished
+     * transactions. A work dir that can't be cleaned up moves into ~LOST.
+     * Returns false only if no work dir can be made.
      */
-    bool fsck();
+    bool fsck(void* testState);
+
+    // Removes the work dir's entry if a move into ~LOST was cut short, which
+    // leaves the work dir and the last ~LOST/<n> sharing one directory.
+    // Returns false if it couldn't.
+    bool removeTornWorkDirMove(void* testState);
+
+    // Renames the work dir to the lowest unused ~LOST/<n> and makes a new one.
+    bool moveWorkDirToLost(void* testState);
+
+    // The lowest n from 1 with no ~LOST/<n>, or MAX_LOST_DIRS + 1 if all are used.
+    uint16_t getLowestUnusedLostNumber(void* testState);
+    bool toLostPath(uint16_t number, char* buffer);
+    bool toWorkPath(const char* name, char* buffer);
+    void noteRecovery(RecoveryResult result);
+
+    // fsck()'s and purge()'s directory callbacks (see StorageProvider::_listDir).
+    static bool finishCommit(const char* name, bool isDir, void* capture);
+    static bool removeLeftover(const char* name, bool isDir, void* capture);
+    static bool removeUnlessLost(const char* name, bool isDir, void* capture);
+
+    static const uint16_t MAX_LOST_DIRS = 999;
     // Creates the root and working directories that don't exist yet.
     bool createWorkingDirs(void* testState);
 

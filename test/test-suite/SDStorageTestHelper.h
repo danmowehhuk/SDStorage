@@ -38,7 +38,7 @@ class SDStorageTestHelper {
       txn->setCommitted();
     };
     bool doFsck(SDStorage* sdStorage) {
-      return sdStorage->fsck();
+      return sdStorage->fsck(nullptr);
     };
 
 };

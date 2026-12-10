@@ -66,6 +66,9 @@ class SDStorageTestHelper {
     bool didLoseFiles(SDStorage* sdStorage) {
       return sdStorage->_txnManager->didLoseFiles();
     }
+    const char* getLostDir(SDStorage* sdStorage) {
+      return sdStorage->_fileHelper.getLostDir();
+    }
     char* getSeqDir(SDStorage* sdStorage) {
       return sdStorage->_fileHelper.getSeqDir();
     };

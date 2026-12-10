@@ -26,7 +26,7 @@ bool SDStorage::begin(void* testState) {
     if (secondSlash != nullptr) break; // Invalid root dir (subdirectories not allowed)
     if (!_storageProvider.begin()) break;
     if (!createWorkingDirs(testState)) break;
-    if (!fsck()) {
+    if (!fsck(testState)) {
 #if defined(DEBUG)
       SDStorageHal::println(F("SDStorage repair failed"));
 #endif
@@ -41,8 +41,9 @@ bool SDStorage::begin(void* testState) {
  * see SDStorage.h
  */
 bool SDStorage::purge(void* testState) {
-  return _storageProvider._removeTree(_fileHelper.getRootDir(), testState)
-      && createWorkingDirs(testState);
+  RecoveryCapture capture(this, testState);
+  return _storageProvider._listDir(_fileHelper.getRootDir(), removeUnlessLost, &capture, testState)
+      && capture.clean && createWorkingDirs(testState);
 }
 
 bool SDStorage::createWorkingDirs(void* testState) {
@@ -239,254 +240,197 @@ bool SDStorage::mkdir_P(const char* dirName, void* testState) {
 
 
 /******
- * 
- * Cleans up the _workDir on initialization in case any transactions were
- * left after a power interruption. Finalized transactions are completed, and
- * all others are rolled back.
- * 
+ *
+ * Recovery of what a reset or power loss interrupted, on begin()
+ *
  ******/
 
-#if defined(__SDSTORAGE_TEST)
-bool SDStorage::fsck() {
-  return true;
+namespace {
+  const char PATH_FORMAT[] PROGMEM = "%s/%s";
+  const char LOST_PATH_FORMAT[] PROGMEM = "%s/%u";
+  // ".txn", ".cmt", ".tmp" and ".tm2" are all this long.
+  const size_t EXTENSION_LENGTH = 4;
+
+  // Copies path into buffer with its extension swapped for extension, from
+  // PROGMEM. False if path has no extension of that length.
+  bool withExtension(const char* path, const char* extension, char* buffer, size_t bufferSize) {
+    size_t length = strlen(path);
+    bool swapped = length > EXTENSION_LENGTH && length < bufferSize
+        && path[length - EXTENSION_LENGTH] == '.';
+    if (swapped) {
+      strcpy(buffer, path);
+      strcpy_P(buffer + length - EXTENSION_LENGTH, extension);
+    }
+    return swapped;
+  }
+
+  bool hasExtension(const char* name, const char* extension) {
+    char ext[EXTENSION_LENGTH + 1];
+    strcpy_P(ext, extension);
+    return endsWithIgnoreCase(name, ext);
+  }
 }
-#elif defined(NO_ARDUINO)
-/*
- * Same recovery logic as the SdFat branch below, ported to FatFs's
- * directory API (no SdFat::File::openNextFile() equivalent in the
- * NO_ARDUINO hal/File - directory listing goes through f_opendir/
- * f_readdir/f_closedir directly instead).
- */
-bool SDStorage::fsck() {
-  StreamableManager* _streams = &(_storageProvider._streams);
-  FATFS_DIR dir;
-  if (f_opendir(&dir, _fileHelper.getWorkDir()) != FR_OK) {
-#if (defined(DEBUG))
-    SDStorageHal::print(F("ERROR: SDStorage::fsck() - Could not open work dir: "));
-    SDStorageHal::println(_fileHelper.getWorkDir());
-#endif
-    return false;
-  }
-  bool notifyDirty = true;
-  char* commitExtension = strdup_P(_SDSTORAGE_TXN_COMMIT_EXTSN);
-  static const char fmt[] PROGMEM = "%s/%s";
-  while (true) {
-    FILINFO fno;
-    if (f_readdir(&dir, &fno) != FR_OK || fno.fname[0] == 0) break; // no more files or error
-    if (notifyDirty) {
-#if (defined(DEBUG))
-      SDStorageHal::println(F("SDStorage::fsck() - Recovering filesystem..."));
-#endif
-      notifyDirty = false;
-    }
-    char filename[FileHelper::MAX_FILENAME_LENGTH];
-    snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), fno.fname);
 
-    if (endsWithIgnoreCase(filename, commitExtension)) {
-      // Leftover commit file needs to be applied
-      Transaction* txn = new Transaction(&_fileHelper, filename);
-      File file;
-      if (file.open(filename, FA_READ)) {
-        _streams->load(&file, txn);
-        file.close();
-      }
-      bool commitErr = true;
-      do {
-#if (defined(DEBUG))
-        SDStorageHal::print(F("  Applying finalized transaction: "));
-        SDStorageHal::print(filename);
-#endif
-        if (!_txnManager->applyChanges(txn, false)) {
-#if (defined(DEBUG))
-          SDStorageHal::println(F(" - FAILED"));
-#endif
-          break;
-        }
-        _txnManager->cleanupTxn(txn);
-        commitErr = false;
-#if (defined(DEBUG))
-        SDStorageHal::println(F(" - SUCCESS"));
-#endif
-      } while (false);
-      if (commitErr) {
-        /*
-         * Something failed that should not have failed. This means the files might
-         * be in an inconsistent state. Call the supplied errFunction.
-         */
-#if defined(DEBUG)
-        SDStorageHal::print(F("ERROR: SDStorage::fsck() - Failed to apply commit "));
-        SDStorageHal::println(filename);
-        BareMetalHAL::delay(250); // Allow message to print before potentially crashing
-#endif
-        if (_errFunction != nullptr) _errFunction();
-        f_closedir(&dir);
-        free(commitExtension);
-        return false;
-      }
-    }
+bool SDStorage::fsck(void* testState) {
+  _recoveryResult = RecoveryResult::NONE;
+  RecoveryCapture capture(this, testState);
+  capture.clean = removeTornWorkDirMove(testState);
+  // Commits first: removing the other files first would roll back a
+  // finished commit's tmp files.
+  if (capture.clean) {
+    capture.clean = _storageProvider._listDir(_fileHelper.getWorkDir(), finishCommit, &capture, testState)
+        && capture.clean;
   }
-  free(commitExtension);
-  f_closedir(&dir);
+  if (capture.clean) {
+    capture.clean = _storageProvider._listDir(_fileHelper.getWorkDir(), removeLeftover, &capture, testState)
+        && capture.clean;
+  }
+  bool recovered = capture.clean || moveWorkDirToLost(testState);
+#if defined(DEBUG)
+  if (!recovered) {
+    SDStorageHal::println(F("ERROR: SDStorage::fsck() - no usable work dir"));
+  }
+#endif
+  return recovered;
+}
 
-  // All commits successfully applied, so delete all remaining files.
-  // This effectively aborts any incomplete transactions.
-  if (f_opendir(&dir, _fileHelper.getWorkDir()) != FR_OK) {
-#if (defined(DEBUG))
-    SDStorageHal::print(F("ERROR: SDStorage::fsck() - Could not reopen work dir: "));
-    SDStorageHal::println(_fileHelper.getWorkDir());
-#endif
-    return false;
-  }
-  while (true) {
-    FILINFO fno;
-    if (f_readdir(&dir, &fno) != FR_OK || fno.fname[0] == 0) break; // no more files or error
-    char filename[FileHelper::MAX_FILENAME_LENGTH];
-    snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), fno.fname);
-#if (defined(DEBUG))
-    SDStorageHal::print(F("  Cleaning up: "));
-    SDStorageHal::print(filename);
-#endif
-    if (f_unlink(filename) != FR_OK) {
-#if (defined(DEBUG))
-      SDStorageHal::println(F(" - FAILED"));
-#endif
-      /*
-       * Cleanup failed, but any outstanding commits were applied, so nothing
-       * is in an inconsistent state, although the workdir needs to be cleaned up
-       * to prevent tmp file name collisions.
-       */
+bool SDStorage::finishCommit(const char* name, bool isDir, void* capture) {
+  RecoveryCapture* c = static_cast<RecoveryCapture*>(capture);
+  SDStorage* s = c->storage;
+  StorageProvider& sp = s->_storageProvider;
+  char commitPath[FileHelper::MAX_FILENAME_LENGTH];
+  char txnPath[FileHelper::MAX_FILENAME_LENGTH];
+  if (!isDir && hasExtension(name, _SDSTORAGE_TXN_COMMIT_EXTSN)
+      && s->toWorkPath(name, commitPath)
+      && withExtension(commitPath, _SDSTORAGE_TXN_TX_EXTSN, txnPath, sizeof(txnPath))) {
 #if defined(DEBUG)
-      SDStorageHal::print(F("ERROR: SDStorage::fsck() - Failed to clean up work dir "));
-      SDStorageHal::println(_fileHelper.getWorkDir());
-      BareMetalHAL::delay(250); // Allow message to print before potentially crashing
+    SDStorageHal::print(F("SDStorage::fsck() - finishing "));
+    SDStorageHal::println(commitPath);
 #endif
-      if (_errFunction != nullptr) _errFunction();
-      f_closedir(&dir);
-      return false;
+    // A rename to the commit name cut short leaves the .txn sharing its chain.
+    // The commit file stays if that entry can't go alone, so nothing frees the
+    // chain both name.
+    bool keepCommitFile = sp._exists(txnPath, c->testState)
+        && sp._shareChain(txnPath, commitPath, c->testState)
+        && !sp._removeEntryOnly(txnPath, c->testState);
+    Transaction* txn = new Transaction(&s->_fileHelper, commitPath);
+    bool applied = sp._loadFromStream(commitPath, txn, c->testState)
+        && s->_txnManager->applyChanges(txn, true, c->testState);
+    if (applied) {
+      s->noteRecovery(s->_txnManager->didLoseFiles() ? RecoveryResult::LOST_FILES
+                                                     : RecoveryResult::FINISHED_COMMITS);
+    }
+    if (applied && !keepCommitFile) {
+      s->_txnManager->cleanupTxn(txn, c->testState);
     } else {
-#if (defined(DEBUG))
-      SDStorageHal::println(F(" - SUCCESS"));
-#endif
+      delete txn;
     }
+    c->clean = c->clean && applied && !keepCommitFile;
   }
-  f_closedir(&dir);
+  // Every commit gets its chance, even after one fails.
   return true;
 }
-#else
-bool SDStorage::fsck() {
-  SdFat* _sd = &(_storageProvider._sd);
-  StreamableManager* _streams = &(_storageProvider._streams);
-  File workDirFile = _sd->open(_fileHelper.getWorkDir());
-  if (!workDirFile) {
-#if (defined(DEBUG))
-    SDStorageHal::print(F("ERROR: SDStorage::fsck() - Could not open work dir: "));
-    SDStorageHal::println(_fileHelper.getWorkDir());
-#endif
-    return false;
-  }
-  if (!workDirFile.isDirectory()) {
-#if (defined(DEBUG))
-    SDStorageHal::print(F("ERROR: SDStorage::fsck() - Not a directory: "));
-    SDStorageHal::println(_fileHelper.getWorkDir());
-#endif
-    return false;
-  }
-  bool notifyDirty = true;
-  const char* commitExtension = strdup_P(_SDSTORAGE_TXN_COMMIT_EXTSN);
-  static const char fmt[] PROGMEM = "%s/%s"; 
-  while (true) {
-    File file = workDirFile.openNextFile();
-    if (!file) break; // no more files
-    if (notifyDirty) {
-#if (defined(DEBUG))
-      SDStorageHal::println(F("SDStorage::fsck() - Recovering filesystem..."));
-#endif
-      notifyDirty = false;
-    }
-    char shortname[13];
-    file.getName(shortname, 13);
-    char filename[FileHelper::MAX_FILENAME_LENGTH];
-    snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), shortname);
 
-    if (endsWithIgnoreCase(filename, commitExtension)) {
-      // Leftover commit file needs to be applied
-      Transaction* txn = new Transaction(&_fileHelper, filename);
-      _streams->load(&file, txn);
-      file.close();
-      bool commitErr = true;
-      do {
-#if (defined(DEBUG))
-        SDStorageHal::print(F("  Applying finalized transaction: "));
-        SDStorageHal::print(filename);
-#endif
-        if (!_txnManager->applyChanges(txn, false)) {
-#if (defined(DEBUG))
-          SDStorageHal::println(F(" - FAILED"));
-#endif
-          break;
-        }
-        _txnManager->cleanupTxn(txn);
-        commitErr = false;
-#if (defined(DEBUG))
-        SDStorageHal::println(F(" - SUCCESS"));
-#endif
-      } while (false);
-      if (commitErr) {
-        /*
-         * Something failed that should not have failed. This means the files might
-         * be in an inconsistent state. Call the supplied errFunction.
-         */
-#if defined(DEBUG)
-        SDStorageHal::print(F("ERROR: SDStorage::fsck() - Failed to apply commit "));
-        SDStorageHal::println(filename);
-        delay(250); // Allow message to print before potentially crashing
-#endif
-        if (_errFunction != nullptr) _errFunction();
-        return false;
+bool SDStorage::removeLeftover(const char* name, bool /*isDir*/, void* capture) {
+  RecoveryCapture* c = static_cast<RecoveryCapture*>(capture);
+  SDStorage* s = c->storage;
+  StorageProvider& sp = s->_storageProvider;
+  char path[FileHelper::MAX_FILENAME_LENGTH];
+  char twinPath[FileHelper::MAX_FILENAME_LENGTH];
+  bool removed = s->toWorkPath(name, path);
+  // A tmp file and its index scratch copy share a chain after a swap was cut
+  // short; this entry goes alone, and the other frees the chain.
+  const char* twinExtension = hasExtension(name, _SDSTORAGE_TXN_TMP_EXTSN) ? _SDSTORAGE_TXN_SCRATCH_EXTSN
+      : hasExtension(name, _SDSTORAGE_TXN_SCRATCH_EXTSN) ? _SDSTORAGE_TXN_TMP_EXTSN : nullptr;
+  if (removed && twinExtension && withExtension(path, twinExtension, twinPath, sizeof(twinPath))
+      && sp._exists(twinPath, c->testState) && sp._shareChain(path, twinPath, c->testState)) {
+    removed = sp._removeEntryOnly(path, c->testState);
+  } else if (removed) {
+    removed = false;
+    for (uint8_t attempt = 0; !removed && attempt < TransactionManager::APPLY_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        SDStorageHal::delay(TransactionManager::APPLY_RETRY_DELAY_MS);
       }
+      removed = sp._remove(path, c->testState);
     }
   }
-  free(commitExtension);
-  workDirFile.close();
-
-  // All commits successfully applied, so delete all remaining files.
-  // This effectively aborts any incomplete transactions.
-  workDirFile = _sd->open(_fileHelper.getWorkDir());
-  while (true) {
-    File file = workDirFile.openNextFile();
-    if (!file) break; // no more files
-    char shortname[13];
-    file.getName(shortname, 13);
-    char filename[FileHelper::MAX_FILENAME_LENGTH];
-    snprintf_P(filename, FileHelper::MAX_FILENAME_LENGTH, fmt, _fileHelper.getWorkDir(), shortname);
-#if (defined(DEBUG))
-    SDStorageHal::print(F("  Cleaning up: "));
-    SDStorageHal::print(filename);
-#endif
-    if (!_sd->remove(filename)) {
-#if (defined(DEBUG))
-      SDStorageHal::println(F(" - FAILED"));
-#endif
-      /*
-       * Cleanup failed, but any outstanding commits were applied, so nothing
-       * is in an inconsistent state, although the workdir needs to be cleaned up
-       * to prevent tmp file name collisions.
-       */
 #if defined(DEBUG)
-      SDStorageHal::print(F("ERROR: SDStorage::fsck() - Failed to clean up work dir "));
-      SDStorageHal::println(_fileHelper.getWorkDir());
-      delay(250); // Allow message to print before potentially crashing
-#endif
-      if (_errFunction != nullptr) _errFunction();
-      return false;
-    } else {
-#if (defined(DEBUG))
-      SDStorageHal::println(F(" - SUCCESS"));
-#endif
-    }
+  if (!removed) {
+    SDStorageHal::print(F("SDStorage::fsck() - couldn't remove "));
+    SDStorageHal::println(name);
   }
-  workDirFile.close();
-  return true;
-}
 #endif
+  c->clean = removed;
+  return removed;
+}
 
+bool SDStorage::removeTornWorkDirMove(void* testState) {
+  bool removed = true;
+  uint16_t unused = getLowestUnusedLostNumber(testState);
+  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+  if (unused > 1 && toLostPath(unused - 1, lostPath)
+      && _storageProvider._shareChain(_fileHelper.getWorkDir(), lostPath, testState)) {
+    removed = _storageProvider._removeEntryOnly(_fileHelper.getWorkDir(), testState)
+        && createWorkingDirs(testState);
+  }
+  return removed;
+}
+
+bool SDStorage::moveWorkDirToLost(void* testState) {
+  const char* lostDir = _fileHelper.getLostDir();
+  uint16_t unused = getLowestUnusedLostNumber(testState);
+  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+  bool moved = unused <= MAX_LOST_DIRS && toLostPath(unused, lostPath)
+      && (_storageProvider._exists(lostDir, testState) || _storageProvider._mkdir(lostDir, testState))
+      && _storageProvider._rename(_fileHelper.getWorkDir(), lostPath, testState)
+      && _storageProvider._mkdir(_fileHelper.getWorkDir(), testState);
+  if (moved) {
+    noteRecovery(RecoveryResult::MOVED_WORK_DIR);
+  }
+#if defined(DEBUG)
+  SDStorageHal::print(F("SDStorage::fsck() - work dir moved to "));
+  SDStorageHal::println(moved ? lostPath : "(failed)");
+#endif
+  return moved;
+}
+
+uint16_t SDStorage::getLowestUnusedLostNumber(void* testState) {
+  uint16_t number = 1;
+  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+  while (number <= MAX_LOST_DIRS && toLostPath(number, lostPath)
+         && _storageProvider._exists(lostPath, testState)) {
+    number++;
+  }
+  return number;
+}
+
+bool SDStorage::toLostPath(uint16_t number, char* buffer) {
+  int n = snprintf_P(buffer, FileHelper::MAX_FILENAME_LENGTH, LOST_PATH_FORMAT,
+                     _fileHelper.getLostDir(), number);
+  return n > 0 && n < static_cast<int>(FileHelper::MAX_FILENAME_LENGTH);
+}
+
+bool SDStorage::toWorkPath(const char* name, char* buffer) {
+  int n = snprintf_P(buffer, FileHelper::MAX_FILENAME_LENGTH, PATH_FORMAT, _fileHelper.getWorkDir(), name);
+  return n > 0 && n < static_cast<int>(FileHelper::MAX_FILENAME_LENGTH);
+}
+
+void SDStorage::noteRecovery(RecoveryResult result) {
+  if (result > _recoveryResult) {
+    _recoveryResult = result;
+  }
+}
+
+bool SDStorage::removeUnlessLost(const char* name, bool isDir, void* capture) {
+  RecoveryCapture* c = static_cast<RecoveryCapture*>(capture);
+  SDStorage* s = c->storage;
+  char path[FileHelper::MAX_FILENAME_LENGTH];
+  int n = snprintf_P(path, sizeof(path), PATH_FORMAT, s->_fileHelper.getRootDir(), name);
+  bool removed = n > 0 && n < static_cast<int>(sizeof(path));
+  if (removed && strcmp(path, s->_fileHelper.getLostDir()) != 0) {
+    removed = isDir ? s->_storageProvider._removeTree(path, c->testState)
+                    : s->_storageProvider._remove(path, c->testState);
+  }
+  c->clean = removed;
+  return removed;
+}
