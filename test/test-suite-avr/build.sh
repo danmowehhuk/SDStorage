@@ -108,9 +108,9 @@ fi
 # -DDEBUG: enables this suite's own SDStorageHal::print/println
 # diagnostics, all gated #if defined(DEBUG) - without it none of that
 # code (including inside fsck()) is even compiled here.
-# FF_TEST_HOOKS builds FatFs's f_link(), which the recovery tests use to make
+# BAREMETALHAL_FF_TEST_HOOKS builds FatFs's f_link(), which the recovery tests use to make
 # entries that share a chain.
-COMMON_FLAGS=(-Wall -Wextra -Os -fpermissive -DNO_ARDUINO -DHAL_AVR -DDEBUG -DFF_TEST_HOOKS -DF_CPU=16000000UL \
+COMMON_FLAGS=(-Wall -Wextra -Os -fpermissive -DNO_ARDUINO -DHAL_AVR -DDEBUG -DBAREMETALHAL_FF_TEST_HOOKS -DF_CPU=16000000UL \
   -DSD_CS_PORT="${CS_PIN:0:1}" -DSD_CS_BIT="${CS_PIN:1:1}" -mmcu=atmega2560 -ffunction-sections -fdata-sections \
   -I "$DIR/../../src" -I "$STREAMABLEDTO_SRC" -I "$BAREMETALHAL_SRC" -I "$TESTTOOL_SRC")
 CXXFLAGS=(-std=gnu++11 "${COMMON_FLAGS[@]}")
