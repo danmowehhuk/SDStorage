@@ -265,9 +265,15 @@ bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
 }
 
 sdstorage::FileStatus SDStorage::idxCheck(Index idx, void* testState) {
-  (void)idx;
-  (void)testState;
-  return sdstorage::FileStatus::UNREADABLE;
+  char idxFilename[FileHelper::MAX_FILENAME_LENGTH];
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (_fileHelper.indexFilename(idx, idxFilename, FileHelper::MAX_FILENAME_LENGTH)) {
+    status = _storageProvider._findFile(idxFilename, testState);
+    if (status == sdstorage::FileStatus::OK) {
+      status = _storageProvider._checkFile(idxFilename, testState);
+    }
+  }
+  return status;
 }
 
 bool SDStorage::idxClear(Index idx, Transaction* txn) {
@@ -282,9 +288,7 @@ bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
 }
 
 sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {
-  (void)seq;
-  (void)testState;
-  return sdstorage::FileStatus::UNREADABLE;
+  return _seqManager->check(seq, testState);
 }
 
 bool SDStorage::mkdir_P(const char* dirName, void* testState) {
@@ -427,6 +431,9 @@ bool SDStorage::removeLeftover(const char* name, bool /*isDir*/, void* capture) 
     SDStorageHal::println(name);
   }
 #endif
+  if (removed) {
+    s->noteRecovery(RecoveryResult::ROLLED_BACK);
+  }
   c->clean = removed;
   return removed;
 }
@@ -452,6 +459,10 @@ bool SDStorage::removeWorkDirIfMovedInto(const char* name, bool isDir, void* cap
         ? sp._getChainSharing(workDir, lostPath, c->testState) : sdstorage::ChainSharing::UNKNOWN;
     if (sharing == sdstorage::ChainSharing::SHARED) {
       c->clean = sp._removeEntryOnly(workDir, c->testState) && s->createWorkingDirs(c->testState);
+      if (c->clean) {
+        // The move started on an earlier boot, which never got to report it
+        s->noteRecovery(RecoveryResult::MOVED_WORK_DIR);
+      }
       more = false;
     } else if (sharing == sdstorage::ChainSharing::UNKNOWN) {
       c->clean = false;

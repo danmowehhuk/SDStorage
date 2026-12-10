@@ -278,12 +278,12 @@ sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, Str
   src = _sd.loadFileStream(filename, testState);
 #elif defined(NO_ARDUINO)
   File file;
-  if (file.open(filename, FA_READ)) {
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
     src = &file;
   }
 #else
   File file = _sd.open(filename, FILE_READ);
-  if (file) {
+  if (file && !file.isDir()) {
     src = &file;
   }
 #endif
@@ -293,7 +293,8 @@ sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, Str
     bool loaded = _streams.load(&reader, dto);
     // Always, so damage reads as DAMAGED even when the DTO also refused it
     bool verified = reader.verify();
-    status = !verified ? sdstorage::FileStatus::DAMAGED
+    status = _hadReadError(src, testState) ? sdstorage::FileStatus::UNREADABLE
+        : !verified ? sdstorage::FileStatus::DAMAGED
         : !loaded ? sdstorage::FileStatus::REJECTED : sdstorage::FileStatus::OK;
   }
 #if defined(__SDSTORAGE_TEST)
@@ -355,6 +356,49 @@ bool StorageProvider::_writeNewIndex(const char* indexFilename, const char* line
   written = written && closed;
 #endif
   return written;
+}
+
+bool StorageProvider::_hadReadError(Stream* file, void* testState) {
+  (void)testState;  // used by the test build's mock
+#if defined(__SDSTORAGE_TEST)
+  (void)file;
+  return _sd.readFailed(testState);
+#elif defined(NO_ARDUINO)
+  return static_cast<File*>(file)->hasReadError();
+#else
+  return static_cast<File*>(file)->getError() != 0;
+#endif
+}
+
+sdstorage::FileStatus StorageProvider::_checkFile(const char* filename, void* testState) {
+  (void)testState;  // used by the test build's mock
+  Stream* src = nullptr;
+#if defined(__SDSTORAGE_TEST)
+  src = _sd.readIndexFileStream(filename, testState);
+#elif defined(NO_ARDUINO)
+  File file;
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
+    src = &file;
+  }
+#else
+  File file = _sd.open(filename, O_RDONLY);
+  if (file && !file.isDir()) {
+    src = &file;
+  }
+#endif
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (src) {
+    ChecksumReader reader(src);
+    bool verified = reader.verify();
+    status = _hadReadError(src, testState) ? sdstorage::FileStatus::UNREADABLE
+        : verified ? sdstorage::FileStatus::OK : sdstorage::FileStatus::DAMAGED;
+  }
+#if defined(__SDSTORAGE_TEST)
+  delete static_cast<StringStream*>(src);
+#else
+  file.close();
+#endif
+  return status;
 }
 
 bool StorageProvider::_readText(const char* filename, char* buffer, size_t bufferSize, void* testState) {

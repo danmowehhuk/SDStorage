@@ -112,6 +112,8 @@ void setup() {
     testTransaction_erase,
     testTransaction_success,
     testTransaction_abort,
+    testIdxCheck_onCard,
+    testSeqCheck_onCard,
     testSeqCurrentNext,
     testSeqPeekNext_matchesNextInTxn,
     testFsckRecoversStaleTransaction,

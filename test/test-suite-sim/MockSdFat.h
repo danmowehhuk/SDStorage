@@ -124,6 +124,10 @@ class MockSdFat {
       bool onLoadFileFails = false;
       // Makes findFile() report a card error instead of asking exists()
       bool onFindFileFails = false;
+      // Makes readIndexFileStream() fail, as opening an index the card can't read does
+      bool onReadIdxFails = false;
+      // Makes readFailed() report that reading a file hit a card error
+      bool onReadError = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -185,6 +189,10 @@ class MockSdFat {
         result = ts->onExistsReturn[ts->existsCallCount++];
       }
       return result;
+    };
+
+    bool readFailed(void* testState) {
+      return static_cast<TestState*>(testState)->onReadError;
     };
 
     sdstorage::FileStatus findFile(const char* filename, void* testState) {
@@ -295,8 +303,7 @@ class MockSdFat {
       if (ts->readIdxFilenameCaptor) free(ts->readIdxFilenameCaptor);
       ts->readIdxFilenameCaptor = nullptr;
       ts->readIdxFilenameCaptor = strdup(filename);
-      StringStream* ss = new StringStream(ts->onReadIdxData);
-      return ss;
+      return ts->onReadIdxFails ? nullptr : new StringStream(ts->onReadIdxData);
     };
 
     // As readIndexFileStream(), but seekable. The caller deletes it.

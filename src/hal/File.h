@@ -31,14 +31,21 @@ class File final : public Stream {
     uint32_t size();
 
     int available() override;
+    // Returns -1 at the end of the file, or on a read error (see
+    // hasReadError()).
     int read() override;
     size_t write(uint8_t byte) override;
     int availableForWrite() override;
+
+    // Returns true if a read() since open() failed on a card error, rather
+    // than reaching the end of the file.
+    bool hasReadError() const;
 
   private:
     FIL _fil;
     bool _open = false;
     bool _isDir = false;
+    bool _readError = false;
 };
 
 #endif

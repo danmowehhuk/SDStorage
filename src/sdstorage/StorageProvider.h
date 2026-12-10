@@ -79,7 +79,8 @@ class StorageProvider {
     //   dto       - gets the file's contents
     //   testState - the mock's state, in the test build
     // Returns OK, DAMAGED (checked first, so damage that also upsets the DTO
-    // reads as damage), REJECTED, or UNREADABLE if it couldn't be opened.
+    // reads as damage), REJECTED, or UNREADABLE if it couldn't be opened or
+    // read, or is a directory.
     sdstorage::FileStatus _loadFromStream(const char* filename, StreamableDTO* dto, void* testState = nullptr);
     bool _writeToStream(const char* filename, StreamableDTO* dto, void* testState = nullptr);
     bool _writeTxnToStream(const char* filename, Transaction* txn, void* testState = nullptr);
@@ -121,6 +122,22 @@ class StorageProvider {
     // allocated, for an entry that shares its chain with another. SdFat can't,
     // so it always returns false there.
     bool _removeEntryOnly(const char* filename, void* testState = nullptr);
+
+    // Reads a whole file through its checksum line, without parsing it.
+    // Params:
+    //   filename  - the file's absolute name
+    //   testState - the mock's state, in the test build; the mock reads it as
+    //               an index
+    // Returns OK, DAMAGED, or UNREADABLE if it couldn't be opened.
+    sdstorage::FileStatus _checkFile(const char* filename, void* testState = nullptr);
+
+    // Whether reading a file hit a card error. A read error ends a read like
+    // the end of the file, so a whole-file read asks this before calling the
+    // file damaged.
+    // Params:
+    //   file      - the open file, which _loadFromStream() or _checkFile() read
+    //   testState - the mock's state, in the test build
+    bool _hadReadError(Stream* file, void* testState = nullptr);
 
     // Replaces an index file with one line.
     // Params:
