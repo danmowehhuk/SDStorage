@@ -152,7 +152,9 @@ void setup() {
     testIdxUpsert_writesTrailer,
     testIdxUpsert_rejectsDamagedIndex,
     testIdxUpsert_damagedIndexInTxnFails,
-    testIdxLookup_ignoresTrailerLine
+    testIdxLookup_ignoresTrailerLine,
+    testIdxRemove_rejectsDamagedIndex,
+    testIdxRename_rejectsDamagedIndex
   };
 
   runTestSuiteShowMem(tests, before, after);

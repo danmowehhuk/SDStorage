@@ -2461,4 +2461,42 @@ void testIdxLookup_ignoresTrailerLine(TestInvocation* t) {
   t->verify(sdStorage->idxHasKey(myIdx, F("!a"), &ts), F("!a should have been found"));
 }
 
+void testIdxRemove_rejectsDamagedIndex(TestInvocation* t) {
+  t->setName(F("Index remove in a transaction fails on a damaged index"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // idxRemove: readSource (original) exists
+  ts.onRenameReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  t->verify(!sdStorage->idxRemove(&ts, myIdx, F("fan"), txn), F("Remove from a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("The scratch copy shouldn't have replaced the staged one"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testIdxRename_rejectsDamagedIndex(TestInvocation* t) {
+  t->setName(F("Index rename in a transaction fails on a damaged index"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("Create transaction failed"));
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist -> readSource = original
+  ts.onExistsReturn[3] = true;  // _idxScan's own exists() check on readSource
+  ts.onRenameReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'x';
+  t->verify(!sdStorage->idxRename(&ts, myIdx, F("fan"), F("gum"), txn), F("Rename in a damaged index should fail"));
+  t->verify(ts.renameNewCaptor == nullptr, F("The scratch copy shouldn't have replaced the staged one"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
 #endif
