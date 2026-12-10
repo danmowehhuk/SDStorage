@@ -9,7 +9,7 @@
 // Wraps a FatFs file handle, implementing StreamableDTO's Stream
 // interface so StreamableManager's send()/load() work against a real
 // SD-card file exactly as they do against a StringStream.
-class File : public Stream {
+class File final : public Stream {
   public:
     File();
     ~File();

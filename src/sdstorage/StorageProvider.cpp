@@ -304,37 +304,31 @@ bool StorageProvider::_writeToStream(const char* filename, StreamableDTO* dto, v
   return written;
 }
 
-bool StorageProvider::_writeIndexLine(const char* indexFilename, const char* line, void* testState) {
+bool StorageProvider::_writeNewIndex(const char* indexFilename, const char* line, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* dest = nullptr;
 #if defined(__SDSTORAGE_TEST)
   dest = _sd.writeIndexFileStream(indexFilename, testState);
   if (!dest) return false;
 #elif defined(NO_ARDUINO)
-  // FA_OPEN_APPEND (open-existing-or-create, seek to end) matches
-  // SdFat's own FILE_WRITE (O_RDWR|O_CREAT|O_AT_END) - not
-  // FA_CREATE_ALWAYS, which truncates. This call site can run against
-  // a tmpFilename that idxUpsert() already piped existing index lines
-  // into (via _updateIndex) before appending a new key - truncating
-  // here would silently discard that content. Confirmed as a real bug
-  // on real hardware: a second idxUpsert() call was wiping the first
-  // upserted key.
   File file;
-  if (!file.open(indexFilename, FA_OPEN_APPEND | FA_WRITE)) return false;
+  if (!file.open(indexFilename, FA_CREATE_ALWAYS | FA_WRITE)) return false;
   dest = &file;
 #else
-  File file = _sd.open(indexFilename, FILE_WRITE);
+  // FILE_WRITE appends, so truncate to replace the contents.
+  File file = _sd.open(indexFilename, O_WRONLY | O_CREAT | O_TRUNC);
   if (!file) return false;
   dest = &file;
 #endif
-  for (size_t i = 0; i < strlen(line); i++) {
-    dest->write(line[i]);
-  }
-  dest->write('\n');
+  ChecksumWriter writer(dest);
+  StreamableManager::DestinationStream out(&writer);
+  out.println(line);
+  bool written = writer.finish();
 #if (!defined(__SDSTORAGE_TEST))
-  file.close();
+  bool closed = file.close();
+  written = written && closed;
 #endif
-  return true;
+  return written;
 }
 
 bool StorageProvider::_readText(const char* filename, char* buffer, size_t bufferSize, void* testState) {
@@ -413,7 +407,8 @@ bool StorageProvider::_writeText(const char* filename, const char* text, void* t
 
 bool StorageProvider::_updateIndex(
       const char* indexFilename, const char* tmpFilename,
-      StreamableManager::FilterFunction filter, void* statePtr, void* testState) {
+      StreamableManager::FilterFunction filter, void* statePtr,
+      const char* lineAtEnd, const bool* lineAlreadyPlaced, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* src = nullptr;
   Stream* dest = nullptr;
@@ -445,16 +440,25 @@ bool StorageProvider::_updateIndex(
 #endif
   char prevKey[getBufferSize()];
   IndexScanFilters::DedupeCapture dedupe(filter, statePtr, prevKey);
-  _streams.pipe(src, dest, IndexScanFilters::idxDedupeFilter, false, &dedupe);
+  ChecksumReader reader(src);
+  ChecksumWriter writer(dest);
+  _streams.pipe(&reader, &writer, IndexScanFilters::idxDedupeFilter, false, &dedupe);
+  // A filter stops the rewrite only to abort it, so tmpFilename is incomplete
+  bool written = !dedupe.stopped && reader.verify();
+  if (written && lineAtEnd && !(lineAlreadyPlaced && *lineAlreadyPlaced)) {
+    StreamableManager::DestinationStream out(&writer);
+    out.println(lineAtEnd);
+  }
+  written = written && writer.finish();
 #if defined(__SDSTORAGE_TEST)
   StringStream* ss = static_cast<StringStream*>(src);
   delete ss;
 #else
   srcFile.close();
-  destFile.close();
+  bool closed = destFile.close();
+  written = written && closed;
 #endif
-  // A filter stops the rewrite only to abort it, so tmpFilename is incomplete
-  return !dedupe.stopped;
+  return written;
 }
 
 /*
@@ -514,21 +518,34 @@ uint32_t StorageProvider::_findSearchStart(IndexFile& file, const char* key) {
   return start;
 }
 
+// A scan reads only part of an index, so it can't check the checksum. It
+// stops at the trailer instead.
 bool StorageProvider::_scanIndexFrom(const char* indexFilename, const char* startKey,
       StreamableManager::FilterFunction filter, void* statePtr, void* testState) {
   (void)testState;  // used by the test build's mock
 #if defined(__SDSTORAGE_TEST)
   MockIndexFile* file = _sd.readIndexFile(indexFilename, testState);
-  bool success = file && _scanIndexFileFrom(*file, startKey, filter, statePtr);
+  bool success = false;
+  if (file) {
+    ContentBoundFile<MockIndexFile> content(*file);
+    success = _scanIndexFileFrom(content, startKey, filter, statePtr);
+  }
   delete file;
 #elif defined(NO_ARDUINO)
   File file;
-  bool success = file.open(indexFilename, FA_READ)
-      && _scanIndexFileFrom(file, startKey, filter, statePtr);
+  bool success = false;
+  if (file.open(indexFilename, FA_READ)) {
+    ContentBoundFile<File> content(file);
+    success = _scanIndexFileFrom(content, startKey, filter, statePtr);
+  }
   file.close();
 #else
   File file = _sd.open(indexFilename, FILE_READ);
-  bool success = file && _scanIndexFileFrom(file, startKey, filter, statePtr);
+  bool success = false;
+  if (file) {
+    ContentBoundFile<File> content(file);
+    success = _scanIndexFileFrom(content, startKey, filter, statePtr);
+  }
   file.close();
 #endif
   return success;

@@ -106,12 +106,13 @@ bool cardHoldsChecked(const char* path, const char* content) {
   return fits && cardRead(path, actual, sizeof(actual)) && strcmp(actual, expected) == 0;
 }
 
-// Writes content to path, replacing the file
+// Writes content to path with its trailer, as SDStorage writes it,
+// replacing the file
 bool writeCardFile(const char* path, const FlashStr* content) {
   char text[48];
   strncpy_P(text, reinterpret_cast<const char*>(content), sizeof(text) - 1);
   text[sizeof(text) - 1] = '\0';
-  return cardWrite(path, text);
+  return cardWriteChecked(path, text);
 }
 
 void testBegin(TestInvocation* t) {
@@ -253,7 +254,7 @@ void testIndexUpsertLookupRemove(TestInvocation* t) {
   cardRemove("/TESTROOT/~IDX/idx1.idx");
 
   Index myIdx(F("idx1"));
-  // First upsert creates the index file (_writeIndexLine); second
+  // First upsert creates the index file (_writeNewIndex); second
   // upsert appends a new key to an existing index (_updateIndex).
   IndexEntry entry1(F("abc"), F("def"));
   t->verify(sdStorage.idxUpsert(myIdx, &entry1), F("first upsert failed"));
@@ -287,9 +288,10 @@ void verifyIdx6WriteFails(TestInvocation* t, const FlashStr* lines, bool (*write
   t->verify(writeCardFile(IDX6_PATH, lines), F("writing the index failed"));
   if (!t->passed()) return;
   t->verify(!write(Index(F("idx6"))), F("the write should have failed"));
-  char after[48];
-  t->verify(cardRead(IDX6_PATH, after, sizeof(after)), F("reading the index failed"));
-  t->verifyEqual(after, lines, F("the index changed"));
+  char expected[48];
+  strncpy_P(expected, reinterpret_cast<const char*>(lines), sizeof(expected) - 1);
+  expected[sizeof(expected) - 1] = '\0';
+  t->verify(cardHoldsChecked(IDX6_PATH, expected), F("the index changed"));
   cardRemove(IDX6_PATH);
 }
 
@@ -337,30 +339,28 @@ void testTransaction_writeAfterFailedRename(TestInvocation* t) {
   t->verify(sdStorage.commitTxn(txn), F("commitTxn failed"));
   if (!t->passed()) return;
 
-  char after[48];
-  t->verify(cardRead(IDX6_PATH, after, sizeof(after)), F("reading the index failed"));
-  t->verifyEqual(after, F("ear=3\negg=45\nfan=1\ngum=7\n"), F("the committed index is wrong"));
+  t->verify(cardHoldsChecked(IDX6_PATH, "ear=3\negg=45\nfan=1\ngum=7\n"), F("the committed index is wrong"));
   cardRemove(IDX6_PATH);
 }
 
 // An index of the keys key000 to key199, in lines "keyNNN=NNN" (11 bytes
-// each, 2200 in all), written straight to the card. It's large enough that
-// lookups search it before scanning.
+// each, 2200 in all, then the trailer), written straight to the card. It's
+// large enough that lookups search it before scanning.
 const uint16_t LARGE_INDEX_KEYS = 200;
 
 void testIdx_largeIndex(TestInvocation* t) {
   t->setName(F("Index lookups and prefix search in a large index"));
   t->verify(beginSuccess, F("SKIPPED"));
   if (!t->passed()) return;
-  t->verify(cardWriteBegin("/TESTROOT/~IDX/idx5.idx"), F("opening the index failed"));
+  t->verify(checkedWriteBegin("/TESTROOT/~IDX/idx5.idx"), F("opening the index failed"));
   if (!t->passed()) return;
   char line[12]; // Enough for "key199=199\n" + null terminator
   bool allWritten = true;
   for (uint16_t i = 0; i < LARGE_INDEX_KEYS; i++) {
     snprintf_P(line, sizeof(line), PSTR("key%03u=%03u\n"), i, i);
-    allWritten &= cardWriteChunk(line);
+    allWritten &= checkedWriteChunk(line);
   }
-  allWritten &= cardWriteEnd();
+  allWritten &= checkedWriteEnd();
   t->verify(allWritten, F("writing the index failed"));
   if (!t->passed()) return;
 

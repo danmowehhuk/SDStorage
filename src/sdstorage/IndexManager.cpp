@@ -29,18 +29,16 @@ bool IndexManager::idxUpsert(void* testState, Index idx, IndexEntry* entry, Tran
     // Problem with transaction that was passed in - leave state.didUpsert as false
   } else if (!_storageProvider->_exists(iTxn.readSource, testState)) {
     // First write to the index - nothing to preserve, write straight to tmpFilename
-    success = _storageProvider->_writeIndexLine(iTxn.tmpFilename, newLine, testState);
+    success = _storageProvider->_writeNewIndex(iTxn.tmpFilename, newLine, testState);
     state.didUpsert = true;
   } else {
     char scratchFilename[FileHelper::MAX_FILENAME_LENGTH];
     if (_getScratchFilename(iTxn.tmpFilename, scratchFilename, FileHelper::MAX_FILENAME_LENGTH)) {
-      success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxUpsertFilter, &state, testState);
-      if (success && !state.didUpsert) {
-        // new key goes at the end
-        success = _storageProvider->_writeIndexLine(scratchFilename, newLine, testState);
-        state.didUpsert = true;
-      }
+      // A new key that sorts after every other goes at the end
+      success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxUpsertFilter,
+                                               &state, newLine, &state.didUpsert, testState);
       if (success) {
+        state.didUpsert = true;
         success = _swapIntoPlace(scratchFilename, iTxn.tmpFilename, testState);
       }
     }
@@ -68,7 +66,8 @@ bool IndexManager::idxRemove(void* testState, Index idx, const char* key, Transa
   if (!isEmpty(iTxn.tmpFilename) && _storageProvider->_exists(iTxn.readSource, testState)) {
     char scratchFilename[FileHelper::MAX_FILENAME_LENGTH];
     if (_getScratchFilename(iTxn.tmpFilename, scratchFilename, FileHelper::MAX_FILENAME_LENGTH)) {
-      success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxRemoveFilter, &state, testState);
+      success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxRemoveFilter,
+                                               &state, nullptr, nullptr, testState);
       if (success) success = _swapIntoPlace(scratchFilename, iTxn.tmpFilename, testState);
     }
   }
@@ -115,18 +114,21 @@ bool IndexManager::idxRename(void* testState, Index idx, const char* oldKey, con
       state.value = nullptr;
       state.value = strdup(lookupState.value);
       char scratchFilename[FileHelper::MAX_FILENAME_LENGTH];
-      if (_getScratchFilename(iTxn.tmpFilename, scratchFilename, FileHelper::MAX_FILENAME_LENGTH)) {
-        success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxRenameFilter, &state, testState);
-        if (success && state.didRemove && !state.didInsert) {
-          // The new key sorts after every other key, so it goes at the end.
-          IndexEntry newEntry(newKey, state.value);
-          size_t bufSize = _storageProvider->getBufferSize();
-          char newLine[bufSize];
-          success = IndexHelpers::toIndexLine(&newEntry, newLine, bufSize)
-              && _storageProvider->_writeIndexLine(scratchFilename, newLine, testState);
-          state.didInsert = success;
+      IndexEntry newEntry(newKey, state.value);
+      size_t bufSize = _storageProvider->getBufferSize();
+      char newLine[bufSize];
+      if (_getScratchFilename(iTxn.tmpFilename, scratchFilename, FileHelper::MAX_FILENAME_LENGTH)
+          && IndexHelpers::toIndexLine(&newEntry, newLine, bufSize)) {
+        // A new key that sorts after every other goes at the end
+        success = _storageProvider->_updateIndex(iTxn.readSource, scratchFilename, IndexScanFilters::idxRenameFilter,
+                                                 &state, newLine, &state.didInsert, testState);
+        if (success) {
+          state.didInsert = true;
         }
-        if (success) success = _swapIntoPlace(scratchFilename, iTxn.tmpFilename, testState);
+        // Without the old key, the rewrite holds the new one twice or not at all
+        if (success && state.didRemove) {
+          success = _swapIntoPlace(scratchFilename, iTxn.tmpFilename, testState);
+        }
       } else {
         success = false;
       }

@@ -108,7 +108,8 @@ class ContentBoundFile : public Stream {
 
   public:
     explicit ContentBoundFile(F& file): _file(file),
-        _size(file.size() > FileChecksum::TRAILER_LENGTH ? file.size() - FileChecksum::TRAILER_LENGTH : 0) {};
+        _size(file.size() > FileChecksum::TRAILER_LENGTH ? file.size() - FileChecksum::TRAILER_LENGTH : 0),
+        _position(file.position()) {};
 
     ContentBoundFile(ContentBoundFile&& other) = delete;
     ContentBoundFile& operator=(ContentBoundFile&& other) = delete;
@@ -116,17 +117,30 @@ class ContentBoundFile : public Stream {
     ContentBoundFile& operator=(const ContentBoundFile&) = delete;
 
     uint32_t size() { return _size; };
-    uint32_t position() { return _file.position(); };
-    bool seek(uint32_t position) { return position <= _size && _file.seek(position); };
+    uint32_t position() { return _position; };
+
+    bool seek(uint32_t position) {
+      bool moved = position <= _size && _file.seek(position);
+      if (moved) {
+        _position = position;
+      }
+      return moved;
+    };
 
     int available() override {
-      uint32_t position = _file.position();
-      uint32_t left = position < _size ? _size - position : 0;
+      uint32_t left = _position < _size ? _size - _position : 0;
       return left > MAX_AVAILABLE ? MAX_AVAILABLE : (int)left;
     };
 
-    int read() override { return _file.position() < _size ? _file.read() : -1; };
-    int peek() { return _file.position() < _size ? _file.peek() : -1; };
+    int read() override {
+      int c = _position < _size ? _file.read() : -1;
+      if (c >= 0) {
+        _position++;
+      }
+      return c;
+    };
+
+    int peek() { return _position < _size ? _file.peek() : -1; };
     size_t write(uint8_t) override { return 0; };
     int availableForWrite() override { return 0; };
 
@@ -136,6 +150,8 @@ class ContentBoundFile : public Stream {
 
     F& _file;
     uint32_t _size;
+    // Kept here rather than asked of _file, which costs a call a byte
+    uint32_t _position;
 
 };
 

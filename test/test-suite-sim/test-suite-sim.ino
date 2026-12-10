@@ -148,7 +148,11 @@ void setup() {
     testBeginTxn_writesTrailer,
     testSimpleRead_rejectsDamagedFile,
     testSeqCurrent_damagedSequenceCallsErrFunction,
-    testFsck_damagedCommitFileIsntApplied
+    testFsck_damagedCommitFileIsntApplied,
+    testIdxUpsert_writesTrailer,
+    testIdxUpsert_rejectsDamagedIndex,
+    testIdxUpsert_damagedIndexInTxnFails,
+    testIdxLookup_ignoresTrailerLine
   };
 
   runTestSuiteShowMem(tests, before, after);
