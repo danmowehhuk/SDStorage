@@ -305,10 +305,7 @@ bool SDStorage::idxClear(Index idx, Transaction* txn) {
 }
 
 bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
-  (void)testState;
-  (void)idx;
-  (void)txn;
-  return false;
+  return _idxManager->idxClear(testState, idx, txn);
 }
 
 sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {

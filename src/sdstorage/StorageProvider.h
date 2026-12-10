@@ -139,10 +139,11 @@ class StorageProvider {
     //   testState - the mock's state, in the test build
     bool _hadReadError(Stream* file, void* testState = nullptr);
 
-    // Replaces an index file with one line.
+    // Replaces an index file with one line, or none.
     // Params:
     //   indexFilename - the index file's absolute name
-    //   line          - the line, without its newline
+    //   line          - the line, without its newline; nullptr for an empty
+    //                   index
     //   testState     - the mock's state, in the test build
     // Returns true if the index was written, false otherwise.
     bool _writeNewIndex(const char* indexFilename, const char* line, void* testState = nullptr);

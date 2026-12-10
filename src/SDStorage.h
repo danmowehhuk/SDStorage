@@ -179,7 +179,6 @@ class SDStorage {
     //   isDirNamePmem - whether dirName is in PROGMEM
     //   testState     - the mock's state, in the test build
     // Returns false if the name is bad or the directory couldn't be read.
-    // Not implemented yet: always returns false.
     bool listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem = false,
                  void* testState = nullptr);
     bool listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState = nullptr);
@@ -284,7 +283,6 @@ class SDStorage {
     //   idx       - the index
     //   txn       - the transaction to stage it in, or nullptr for its own
     // Returns true if the empty index was written.
-    // Not implemented yet: always returns false.
     bool idxClear(Index idx, Transaction* txn = nullptr);
     bool idxClear(void* testState, Index idx, Transaction* txn = nullptr);
 

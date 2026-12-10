@@ -48,6 +48,8 @@ class IndexManager {
 
     bool idxUpsert(Index idx, IndexEntry* entry, Transaction* txn = nullptr);
     bool idxUpsert(void* testState, Index idx, IndexEntry* entry, Transaction* txn = nullptr);
+    // Replaces an index with an empty one without reading it (see SDStorage::idxClear()).
+    bool idxClear(void* testState, Index idx, Transaction* txn = nullptr);
     bool idxRemove(Index idx, const char* key, Transaction* txn = nullptr);
     bool idxRemove(void* testState, Index idx, const char* key, Transaction* txn = nullptr);
     bool idxRename(Index idx, const char* oldKey, const char* newKey, Transaction* txn = nullptr);

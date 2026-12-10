@@ -2691,6 +2691,70 @@ void testListDir_badNameFails(TestInvocation* t) {
   t->verify(listed.count == 0, F("nothing should have been listed"));
 }
 
+void testIdxClear_writesEmptyIndex(TestInvocation* t) {
+  t->setName(F("idxClear() writes an index holding only its checksum line"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_ignoresDamagedIndex(TestInvocation* t) {
+  t->setName(F("idxClear() replaces a damaged index without reading it"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'X';
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(ts.idxBytesRead == 0 && ts.readIdxFilenameCaptor == nullptr, F("the old index shouldn't be read"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_missingIndex(TestInvocation* t) {
+  t->setName(F("idxClear() of an index that doesn't exist yet writes an empty one"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false; // myIndex.idx doesn't exist
+  ts.onExistsReturn[1] = true;  // its dir exists
+  ts.onIsDirectoryReturn = true;
+  ts.onExistsReturn[2] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[3] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_thenUpsertInSameTxn(TestInvocation* t) {
+  t->setName(F("idxClear() then idxUpsert() in one transaction writes just the new line"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsReturn[2] = false; // idxClear's getReadSource: no tmp yet
+  t->verify(sdStorage->idxClear(&ts, myIdx, txn), F("idxClear failed"));
+  ts.onExistsReturn[3] = true; // upsert's getReadSource: the cleared tmp file
+  ts.onExistsReturn[4] = true; // upsert: the read source exists
+  ts.onRenameReturn = true;    // scratch file swapped into place
+  ts.onReadIdxData = strdup(ts.writeIdxDataCaptor.get());
+  ts.writeIdxDataCaptor.reset();
+  IndexEntry entry(F("gum"), F("2"));
+  t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry, txn), F("upsert failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("gum=2\n")), F("expected just gum=2"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
 void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
   t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
   MockSdFat::TestState ts;

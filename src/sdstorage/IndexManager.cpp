@@ -47,6 +47,20 @@ bool IndexManager::idxUpsert(void* testState, Index idx, IndexEntry* entry, Tran
   return _txnManager->finalizeTxn(iTxn.txn, iTxn.isImplicitTxn, iTxn.success, testState);
 }
 
+bool IndexManager::idxClear(void* testState, Index idx, Transaction* txn) {
+  if (!idx.name) {
+    return false;
+  }
+  IndexTransaction iTxn = _makeIndexTransaction(testState, idx, txn);
+  if (!iTxn.idxFilename || !iTxn.txn) {
+    return false;
+  }
+  // What the index holds may be damaged, so it isn't read
+  iTxn.success = !isEmpty(iTxn.tmpFilename)
+      && _storageProvider->_writeNewIndex(iTxn.tmpFilename, nullptr, testState);
+  return _txnManager->finalizeTxn(iTxn.txn, iTxn.isImplicitTxn, iTxn.success, testState);
+}
+
 bool IndexManager::idxRemove(Index idx, const char* key, Transaction* txn) {
   return idxRemove(nullptr, idx, key, txn);
 }

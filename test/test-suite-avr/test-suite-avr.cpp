@@ -132,6 +132,7 @@ int main() {
     testIdxCheck_onCard,
     testSeqCheck_onCard,
     testListDir_onCard,
+    testIdxClear_rebuildsDamagedIndex,
     testSeqCurrentNext,
     testSeqPeekNext_matchesNextInTxn,
     testFsckRecoversStaleTransaction,

@@ -530,6 +530,31 @@ void testListDir_onCard(TestInvocation* t) {
   cardRmdir("/TESTROOT/LISTD");
 }
 
+void testIdxClear_rebuildsDamagedIndex(TestInvocation* t) {
+  t->setName(F("idxClear() and upserts in one transaction rebuild a damaged index"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  t->verify(cardWrite("/TESTROOT/~IDX/chk3.idx", "ant=1\n#00000000\n"), F("couldn't write a damaged index"));
+  if (!t->passed()) return;
+  Index idx(F("chk3"));
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  Transaction* txn = sdStorage.beginTxn(idx);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  IndexEntry a(F("ant"), F("1"));
+  IndexEntry b(F("bee"), F("2"));
+  bool rebuilt = sdStorage.idxClear(idx, txn) && sdStorage.idxUpsert(idx, &a, txn)
+      && sdStorage.idxUpsert(idx, &b, txn);
+  t->verify(rebuilt, F("clear or upserts failed"));
+  t->verify(rebuilt ? sdStorage.commitTxn(txn) : sdStorage.abortTxn(txn), F("commit failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::OK, F("expected OK after the rebuild"));
+  char value[8];
+  t->verify(sdStorage.idxLookup(idx, "ant", value, sizeof(value)) && strcmp(value, "1") == 0, F("ant not found"));
+  t->verify(sdStorage.idxLookup(idx, "bee", value, sizeof(value)) && strcmp(value, "2") == 0, F("bee not found"));
+  cardRemove("/TESTROOT/~IDX/chk3.idx");
+}
+
 void testSeqCurrentNext(TestInvocation* t) {
   t->setName(F("seqCurrent()/seqNext() round-trip"));
   t->verify(beginSuccess, F("SKIPPED"));

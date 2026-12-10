@@ -348,8 +348,10 @@ bool StorageProvider::_writeNewIndex(const char* indexFilename, const char* line
   dest = &file;
 #endif
   ChecksumWriter writer(dest);
-  StreamableManager::DestinationStream out(&writer);
-  out.println(line);
+  if (line) {
+    StreamableManager::DestinationStream out(&writer);
+    out.println(line);
+  }
   bool written = writer.finish();
 #if (!defined(__SDSTORAGE_TEST))
   bool closed = file.close();
