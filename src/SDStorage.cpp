@@ -13,6 +13,10 @@
 #include "hal/SDStorageHal.h"
 #include "sdstorage/Strings.h"
 
+namespace {
+  const char PATH_FORMAT[] PROGMEM = "%s/%s";
+}
+
 using namespace SDStorageStrings;
 
 /*
@@ -241,12 +245,32 @@ bool SDStorage::mkdir(const FlashStr* dirName, void* testState) {
 
 bool SDStorage::listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem,
                         void* testState) {
-  (void)dirName;
-  (void)f;
-  (void)context;
-  (void)isDirNamePmem;
-  (void)testState;
-  return false;
+  char resolvedDir[FileHelper::MAX_FILENAME_LENGTH];
+  bool named = false;
+  if (f && dirName) {
+    bool isRoot = isDirNamePmem ? strcmp_P("/", dirName) == 0 : strcmp(dirName, "/") == 0;
+    named = isRoot ? strlen(_fileHelper.getRootDir()) < sizeof(resolvedDir)
+        : _fileHelper.canonicalFilename(FileHelper::Filename(dirName, isDirNamePmem), resolvedDir,
+                                        sizeof(resolvedDir));
+    if (named && isRoot) {
+      strcpy(resolvedDir, _fileHelper.getRootDir());
+    }
+  }
+  ListCapture capture(this, resolvedDir, f, context);
+  return named && _storageProvider._listDir(resolvedDir, listEntry, &capture, testState);
+}
+
+bool SDStorage::listEntry(const char* name, bool isDir, void* capture) {
+  ListCapture* c = static_cast<ListCapture*>(capture);
+  FileHelper& fileHelper = c->storage->_fileHelper;
+  bool skipped = false;
+  if (isDir) {
+    char path[FileHelper::MAX_FILENAME_LENGTH];
+    int n = snprintf_P(path, sizeof(path), PATH_FORMAT, c->dirName, name);
+    skipped = n > 0 && n < static_cast<int>(sizeof(path))
+        && (strcmp(path, fileHelper.getWorkDir()) == 0 || strcmp(path, fileHelper.getLostDir()) == 0);
+  }
+  return skipped || c->f(name, isDir, c->context);
 }
 
 bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState) {
@@ -303,7 +327,6 @@ bool SDStorage::mkdir_P(const char* dirName, void* testState) {
  ******/
 
 namespace {
-  const char PATH_FORMAT[] PROGMEM = "%s/%s";
   const char LOST_PATH_FORMAT[] PROGMEM = "%s/%u";
   // ".txn", ".cmt", ".tmp" and ".tm2" are all this long.
   const size_t EXTENSION_LENGTH = 4;

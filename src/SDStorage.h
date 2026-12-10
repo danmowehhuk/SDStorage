@@ -481,6 +481,19 @@ class SDStorage {
     bool toWorkPath(const char* name, char* buffer);
     void noteRecovery(RecoveryResult result);
 
+    // For passing listDir()'s callback through StorageProvider::_listDir.
+    struct ListCapture {
+      SDStorage* storage;
+      const char* dirName;
+      DirEntryFunction f;
+      void* context;
+      ListCapture(SDStorage* storage, const char* dirName, DirEntryFunction f, void* context):
+          storage(storage), dirName(dirName), f(f), context(context) {};
+    };
+
+    // listDir()'s callback, which skips the work and lost-and-found dirs.
+    static bool listEntry(const char* name, bool isDir, void* capture);
+
     // fsck()'s and purge()'s directory callbacks (see StorageProvider::_listDir).
     static bool finishCommit(const char* name, bool isDir, void* capture);
     static bool removeLeftover(const char* name, bool isDir, void* capture);

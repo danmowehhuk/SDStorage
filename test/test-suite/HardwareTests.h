@@ -500,6 +500,36 @@ void testSeqCheck_onCard(TestInvocation* t) {
   cardRemove("/TESTROOT/~SEQ/chk2.seq");
 }
 
+// Gathers listDir()'s names as "NAME,".
+bool gatherNames(const char* name, bool isDir, void* context) {
+  (void)isDir;
+  char* names = static_cast<char*>(context);
+  strncat(names, name, 63 - strlen(names));
+  strncat(names, ",", 63 - strlen(names));
+  return true;
+}
+
+void testListDir_onCard(TestInvocation* t) {
+  t->setName(F("listDir() reports every file in a directory on the card"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  sdStorage.mkdir(F("LISTD"));
+  StreamableDTO dto;
+  dto.put(F("abc"), F("def"));
+  t->verify(sdStorage.save(F("LISTD/A.DAT"), &dto) && sdStorage.save(F("LISTD/B.DAT"), &dto)
+      && sdStorage.save(F("LISTD/C.DAT"), &dto), F("saves failed"));
+  if (!t->passed()) return;
+  char names[64] = "";
+  t->verify(sdStorage.listDir(F("LISTD"), gatherNames, names), F("listDir failed"));
+  t->verify(strstr(names, "A.DAT,") && strstr(names, "B.DAT,") && strstr(names, "C.DAT,"),
+      F("expected A.DAT, B.DAT and C.DAT"));
+  t->verify(strlen(names) == strlen("A.DAT,B.DAT,C.DAT,"), F("expected each name once"));
+  sdStorage.erase(F("LISTD/A.DAT"));
+  sdStorage.erase(F("LISTD/B.DAT"));
+  sdStorage.erase(F("LISTD/C.DAT"));
+  cardRmdir("/TESTROOT/LISTD");
+}
+
 void testSeqCurrentNext(TestInvocation* t) {
   t->setName(F("seqCurrent()/seqNext() round-trip"));
   t->verify(beginSuccess, F("SKIPPED"));

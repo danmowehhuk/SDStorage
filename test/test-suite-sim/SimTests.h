@@ -2638,6 +2638,59 @@ void testSeqCurrent_cardErrorFindingFileFails(TestInvocation* t) {
   t->verify(!errThrown, F("errFunction shouldn't have been called"));
 }
 
+// Records what listDir() reports, as "NAME," for a file and "NAME/," for a
+// directory, stopping after stopAfter entries.
+struct ListedNames {
+  char names[64] = "";
+  uint8_t count = 0;
+  uint8_t stopAfter = 255;
+};
+
+bool recordListed(const char* name, bool isDir, void* context) {
+  ListedNames* listed = static_cast<ListedNames*>(context);
+  strncat(listed->names, name, sizeof(listed->names) - strlen(listed->names) - 1);
+  strncat(listed->names, isDir ? "/," : ",", sizeof(listed->names) - strlen(listed->names) - 1);
+  listed->count++;
+  return listed->count < listed->stopAfter;
+}
+
+void testListDir_reportsEntries(TestInvocation* t) {
+  t->setName(F("listDir() reports each entry, and whether it's a directory"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\nSUB/\n");
+  ListedNames listed;
+  t->verify(sdStorage->listDir(F("MYDIR"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,SUB/,"));
+}
+
+void testListDir_skipsWorkAndLostDirs(TestInvocation* t) {
+  t->setName(F("listDir() of the root skips the work and lost-and-found dirs"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~LOST/\nA.DAT\n");
+  ListedNames listed;
+  t->verify(sdStorage->listDir(F("/"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,"));
+}
+
+void testListDir_stopsWhenCallbackReturnsFalse(TestInvocation* t) {
+  t->setName(F("listDir() stops when its callback returns false"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\nB.DAT\n");
+  ListedNames listed;
+  listed.stopAfter = 1;
+  t->verify(sdStorage->listDir(F("MYDIR"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,"));
+}
+
+void testListDir_badNameFails(TestInvocation* t) {
+  t->setName(F("listDir() of a name that isn't a valid 8.3 name fails"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\n");
+  ListedNames listed;
+  t->verify(!sdStorage->listDir(F("muchtoolongname"), recordListed, &listed, &ts), F("listDir should fail"));
+  t->verify(listed.count == 0, F("nothing should have been listed"));
+}
+
 void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
   t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
   MockSdFat::TestState ts;
