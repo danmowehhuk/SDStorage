@@ -131,7 +131,17 @@ void setup() {
     testFsck_leftoverOfUnknownSharingIsKept,
     testFsck_leftoverCommitFileIsKept,
     testFsck_tornMoveFoundBehindAGap,
-    testFsck_tornMoveCheckFailsWhenItCantTell
+    testFsck_tornMoveCheckFailsWhenItCantTell,
+    testCrc32_knownVector,
+    testChecksum_roundTrip,
+    testChecksum_writeFails,
+    testChecksum_flippedByte,
+    testChecksum_missingTrailer,
+    testChecksum_cutShort,
+    testChecksum_tooShortFile,
+    testChecksum_emptyFile,
+    testContentBoundFile_hidesTrailer,
+    testContentBoundFile_shorterThanTrailer
   };
 
   runTestSuiteShowMem(tests, before, after);

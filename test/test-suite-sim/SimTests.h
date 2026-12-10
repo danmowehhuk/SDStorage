@@ -2180,4 +2180,125 @@ void testFsck_tornMoveCheckFailsWhenItCantTell(TestInvocation* t) {
   t->verify(ts.removeEntryOnlyCaptor == nullptr, F("no entry should have been removed"));
 }
 
+// Reads data through a ChecksumReader into buffer, null-terminated.
+// Returns what verify() then says.
+bool readChecked(const char* data, char* buffer, size_t bufferSize) {
+  StringStream src(data);
+  ChecksumReader reader(&src);
+  size_t length = 0;
+  int c;
+  while ((c = reader.read()) >= 0 && length + 1 < bufferSize) {
+    buffer[length++] = (char)c;
+  }
+  buffer[length] = '\0';
+  return reader.verify();
+}
+
+void testCrc32_knownVector(TestInvocation* t) {
+  t->setName(F("CRC-32 of the standard check string"));
+  uint32_t crc = FileChecksum::INITIAL;
+  const char* text = "123456789";
+  for (const char* p = text; *p; p++) {
+    FileChecksum::update(&crc, (uint8_t)*p);
+  }
+  char trailer[FileChecksum::TRAILER_LENGTH + 1];
+  FileChecksum::formatTrailer(crc, trailer);
+  t->verifyEqual(trailer, F("\n#cbf43926\n"));
+}
+
+void testChecksum_roundTrip(TestInvocation* t) {
+  t->setName(F("Checksum writer and reader round-trip"));
+  StringStream out;
+  ChecksumWriter writer(&out);
+  for (const char* p = "a=1\nb=2\n"; *p; p++) {
+    writer.write((uint8_t)*p);
+  }
+  t->verify(writer.finish(), F("finish() failed"));
+  t->verify(helper.hasValidTrailer(out.get(), "a=1\nb=2\n"), F("wrong trailer written"));
+  out.toInStream();
+  ChecksumReader reader(&out);
+  char buffer[32];
+  size_t length = 0;
+  int c;
+  while (reader.available() && (c = reader.read()) >= 0 && length + 1 < sizeof(buffer)) {
+    buffer[length++] = (char)c;
+  }
+  buffer[length] = '\0';
+  t->verifyEqual(buffer, F("a=1\nb=2\n"));
+  t->verify(reader.read() == -1, F("read() served a trailer byte"));
+  t->verify(reader.verify(), F("verify() failed"));
+}
+
+void testChecksum_writeFails(TestInvocation* t) {
+  t->setName(F("Checksum writer reports a failed write"));
+  StringStream out(4);
+  ChecksumWriter writer(&out);
+  for (const char* p = "a=1\n"; *p; p++) {
+    writer.write((uint8_t)*p);
+  }
+  t->verify(!writer.finish(), F("finish() should fail when the trailer doesn't fit"));
+}
+
+void testChecksum_flippedByte(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a changed byte"));
+  char* data = helper.withTrailer("a=1\nb=2\n");
+  data[2] = '9';
+  char buffer[32];
+  t->verify(!readChecked(data, buffer, sizeof(buffer)), F("verify() should fail"));
+  free(data);
+}
+
+void testChecksum_missingTrailer(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file without a trailer"));
+  char buffer[32];
+  t->verify(!readChecked("a=1\nb=2\nc=3\nd=4\n", buffer, sizeof(buffer)), F("verify() should fail"));
+}
+
+void testChecksum_cutShort(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file cut short"));
+  char* data = helper.withTrailer("a=1\nb=2\n");
+  data[strlen(data) - 4] = '\0';
+  char buffer[32];
+  t->verify(!readChecked(data, buffer, sizeof(buffer)), F("verify() should fail"));
+  free(data);
+}
+
+void testChecksum_tooShortFile(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects a file shorter than a trailer"));
+  char buffer[32];
+  t->verify(!readChecked("abcde", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
+}
+
+void testChecksum_emptyFile(TestInvocation* t) {
+  t->setName(F("Checksum reader rejects an empty file"));
+  char buffer[32];
+  t->verify(!readChecked("", buffer, sizeof(buffer)), F("verify() should fail"));
+  t->verifyEqual(buffer, F(""));
+}
+
+void testContentBoundFile_hidesTrailer(TestInvocation* t) {
+  t->setName(F("ContentBoundFile stops at the trailer"));
+  char* data = helper.withTrailer("k1|a\nk2|b\n");
+  uint16_t bytesRead = 0;
+  MockIndexFile file(data, &bytesRead);
+  ContentBoundFile<MockIndexFile> bounded(file);
+  t->verify(bounded.size() == 10, F("size() should be the content's length"));
+  t->verify(bounded.seek(10), F("seek() to the end of the content failed"));
+  t->verify(bounded.available() == 0, F("available() should be 0 at the trailer"));
+  t->verify(bounded.read() == -1, F("read() served a trailer byte"));
+  t->verify(!bounded.seek(11), F("seek() into the trailer should fail"));
+  t->verify(bounded.seek(0) && bounded.read() == 'k', F("read() from the start failed"));
+  free(data);
+}
+
+void testContentBoundFile_shorterThanTrailer(TestInvocation* t) {
+  t->setName(F("ContentBoundFile over a file shorter than a trailer is empty"));
+  uint16_t bytesRead = 0;
+  MockIndexFile file("abc", &bytesRead);
+  ContentBoundFile<MockIndexFile> bounded(file);
+  t->verify(bounded.size() == 0, F("size() should be 0"));
+  t->verify(bounded.read() == -1, F("read() should return -1"));
+}
+
 #endif
