@@ -124,6 +124,8 @@ class MockSdFat {
       bool onLoadFileFails = false;
       // Makes findFile() report a card error instead of asking exists()
       bool onFindFileFails = false;
+      // Makes readIndexFileStream() fail, as opening an index the card can't read does
+      bool onReadIdxFails = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -295,8 +297,7 @@ class MockSdFat {
       if (ts->readIdxFilenameCaptor) free(ts->readIdxFilenameCaptor);
       ts->readIdxFilenameCaptor = nullptr;
       ts->readIdxFilenameCaptor = strdup(filename);
-      StringStream* ss = new StringStream(ts->onReadIdxData);
-      return ss;
+      return ts->onReadIdxFails ? nullptr : new StringStream(ts->onReadIdxData);
     };
 
     // As readIndexFileStream(), but seekable. The caller deletes it.

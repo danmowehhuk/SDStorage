@@ -61,7 +61,8 @@ if (!sdStorage.begin()) {
 
 `begin()` fails if the root directory name is invalid, the card can't be mounted, the working directories can't be made, or a damaged work directory can't be moved into `~LOST` either (for instance, when `~LOST/1` to `~LOST/999` all exist). It also recovers saves that a reset or power loss interrupted (see [Transactions](#transactions-atomic-updates)), and `getRecoveryResult()` says what it did:
 
-- `NONE`: no commit needed finishing. Transactions that were never committed are rolled back without being reported.
+- `NONE`: nothing was left to recover.
+- `ROLLED_BACK`: a transaction that was never committed was rolled back. Nothing saved changed, but an app that wants to be careful can check its indexes (see below).
 - `FINISHED_COMMITS`: interrupted commits were finished.
 - `LOST_FILES`: a commit's change couldn't be applied even after retries, so its file is now missing. The commit's other changes were applied.
 - `MOVED_WORK_DIR`: the work directory couldn't be cleaned up, so it moved to `~LOST/<n>` under the root directory and a new one was made. The card is damaged.
@@ -70,7 +71,9 @@ SDStorage never deletes anything in `~LOST`, and `purge()` keeps it.
 
 With SdFat (the Arduino build), SDStorage can't undo every rename a reset cut short. Such a rename can leave a file in `~LOST` sharing its data with a live file. Run a disk check (`chkdsk` or `fsck`) on the card before deleting anything from `~LOST`. The bare-AVR build (`NO_ARDUINO`) undoes them.
 
-**Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()` (which reports `DAMAGED`), a `SimpleSDStorage` read, a sequence read (which calls `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
+**Checksums:** every file SDStorage writes ends with a line holding a CRC-32 of the bytes before it. A read of a whole file checks it, and fails when the line is missing or doesn't match: `load()` (which reports `DAMAGED`), a `SimpleSDStorage` read, a sequence read (which fails, without calling `errFunction`), and the rewrite behind every index upsert, remove and rename, so a damaged index is never rewritten. A commit file that fails its check is applied in no part, and the work directory moves to `~LOST`. Index lookups and searches read only part of an index, so they don't check it.
+
+To check one, `idxCheck(idx)` reads the whole index and `seqCheck(seq)` the sequence's file, each returning `OK`, `MISSING`, `DAMAGED` or `UNREADABLE` (as `load()` does). Reading a whole index takes time in proportion to its size, so an app might check its indexes at startup only when `getRecoveryResult()` isn't `NONE`, and its sequences every time.
 
 Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
 
@@ -238,7 +241,7 @@ Serial.println(id);
 uint64_t sameId = sdStorage.seqCurrent(mySeq);  // does not increment; valid now that seqNext() has run
 ```
 
-`seqNext(...)` never returns `0` on success — a successful call always returns a value of `1` or greater. A `0` return always means something failed, but not every failure invokes the `errFunction` you passed to the `SDStorage` constructor: it's invoked when the sequence reached `UINT64_MAX` and would have wrapped back to `0`, when an existing sequence file could not be read or parsed (a corrupt or unreadable file), or — for `seqCurrent(...)` specifically — when the sequence has never been advanced or initialized. Other `0`-returning failures — e.g. an invalid sequence filename, or a sequence that isn't part of the transaction it was given — fail without invoking `errFunction`.
+`seqNext(...)` never returns `0` on success — a successful call always returns a value of `1` or greater. A `0` return always means something failed, but not every failure invokes the `errFunction` you passed to the `SDStorage` constructor: it's invoked when the sequence reached `UINT64_MAX` and would have wrapped back to `0`, or — for `seqCurrent(...)` specifically — when the sequence has never been advanced or initialized. Other `0`-returning failures — e.g. a damaged or unreadable sequence file (see `seqCheck(...)`), an invalid sequence filename, or a sequence that isn't part of the transaction it was given — fail without invoking `errFunction`.
 
 **Setting an Initial Value:** If a sequence needs to start somewhere other than `1` (for example, importing IDs from existing data), use `seqInit(...)` to explicitly set its starting value before ever calling `seqNext(...)` or `seqCurrent(...)`:
 
@@ -298,7 +301,7 @@ if (sdStorage.seqPeekNext(mySeq, id, toDecimal)) {
 }
 ```
 
-`seqPeekNext(...)` reads the committed value, so it doesn't count a value `seqNext(...)` staged in a transaction that's still open. It fails like `seqNext(...)`, invoking `errFunction` for a corrupt sequence file or one at `UINT64_MAX`.
+`seqPeekNext(...)` reads the committed value, so it doesn't count a value `seqNext(...)` staged in a transaction that's still open. It fails like `seqNext(...)`, invoking `errFunction` for a sequence at `UINT64_MAX`.
 
 For more details, see the [`sequence` example](/examples/sequence/sequence.ino).
 

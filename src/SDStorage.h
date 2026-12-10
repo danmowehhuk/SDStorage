@@ -79,10 +79,8 @@ class SDStorage {
     // What begin() did about saves that a reset or power loss interrupted,
     // in order of severity.
     enum class RecoveryResult : uint8_t {
-      NONE,              // no commit needed finishing (unfinished
-                         // transactions are rolled back, unreported)
-      ROLLED_BACK,       // an unfinished transaction was rolled back; not
-                         // reported yet
+      NONE,              // nothing was left to recover
+      ROLLED_BACK,       // an unfinished transaction was rolled back
       FINISHED_COMMITS,  // interrupted commits were finished
       LOST_FILES,        // a commit's change couldn't be applied, so its file
                          // is now missing
@@ -277,7 +275,6 @@ class SDStorage {
     //   testState - the mock's state, in the test build
     // Returns OK, MISSING, DAMAGED, or UNREADABLE for a bad name or a file
     // the card couldn't open.
-    // Not implemented yet: always returns UNREADABLE.
     sdstorage::FileStatus idxCheck(Index idx, void* testState = nullptr);
 
     // Replaces an index with an empty one, ignoring what it holds, so it can
@@ -306,6 +303,10 @@ class SDStorage {
      * unrecoverable SDStorage error. seqNext() itself has no such
      * requirement: calling it on a brand-new sequence is exactly how a
      * sequence gets created, and its first call always returns 1.
+     *
+     * A damaged sequence file makes these calls fail (0 or false) without
+     * calling errFunction; seqCheck() tells whether a file is damaged, and
+     * seqInit() can set its value again.
      */
     uint64_t seqCurrent(Sequence seq, void* testState = nullptr) {
       return _seqManager->current(seq, testState);
@@ -325,8 +326,8 @@ class SDStorage {
      * name a file after an id before beginning the transaction that takes
      * the id with seqNext(). It reads the committed value, so a value
      * staged by seqNext() in a still-open transaction isn't counted. Fails
-     * (0 or false) like seqNext(), invoking errFunction for a corrupt
-     * sequence file or one at UINT64_MAX.
+     * (0 or false) like seqNext(), invoking errFunction for a sequence at
+     * UINT64_MAX.
      */
     uint64_t seqPeekNext(Sequence seq, void* testState = nullptr) {
       return _seqManager->peekNext(seq, testState);
@@ -357,7 +358,6 @@ class SDStorage {
 
     // Reads a sequence's file and checks it, as idxCheck() does an index's.
     // A file holding 0, which no sequence stores, is DAMAGED.
-    // Not implemented yet: always returns UNREADABLE.
     sdstorage::FileStatus seqCheck(Sequence seq, void* testState = nullptr);
 
 

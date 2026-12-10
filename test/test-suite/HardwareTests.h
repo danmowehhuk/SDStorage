@@ -463,6 +463,42 @@ void testIdxRename_toLastKey(TestInvocation* t) {
   cardRemove("/TESTROOT/~IDX/idx4.idx");
 }
 
+void testIdxCheck_onCard(TestInvocation* t) {
+  t->setName(F("idxCheck() reports OK, DAMAGED or MISSING for an index on the card"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  cardRemove("/TESTROOT/~IDX/chk1.idx");
+  Index idx(F("chk1"));
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::MISSING, F("expected MISSING"));
+  IndexEntry a(F("ant"), F("1"));
+  IndexEntry b(F("bee"), F("2"));
+  t->verify(sdStorage.idxUpsert(idx, &a) && sdStorage.idxUpsert(idx, &b), F("upserts failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::OK, F("expected OK"));
+  t->verify(cardWrite("/TESTROOT/~IDX/chk1.idx", "ant=1\nbee=2\n#00000000\n"), F("couldn't overwrite the index"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  cardRemove("/TESTROOT/~IDX/chk1.idx");
+}
+
+void testSeqCheck_onCard(TestInvocation* t) {
+  t->setName(F("seqCheck() reports OK, DAMAGED or MISSING, and a damaged sequence fails"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  cardRemove("/TESTROOT/~SEQ/chk2.seq");
+  Sequence seq(F("chk2"));
+  t->verify(sdStorage.seqCheck(seq) == sdstorage::FileStatus::MISSING, F("expected MISSING"));
+  t->verify(sdStorage.seqNext(seq) == 1, F("seqNext failed"));
+  t->verify(sdStorage.seqCheck(seq) == sdstorage::FileStatus::OK, F("expected OK"));
+  t->verify(cardWrite("/TESTROOT/~SEQ/chk2.seq", "v=1\n#00000000\n"), F("couldn't overwrite the sequence"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.seqCheck(seq) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  errThrown = false;
+  t->verify(sdStorage.seqNext(seq) == 0, F("seqNext of a damaged sequence should fail"));
+  t->verify(!errThrown, F("errFunction shouldn't have been called"));
+  cardRemove("/TESTROOT/~SEQ/chk2.seq");
+}
+
 void testSeqCurrentNext(TestInvocation* t) {
   t->setName(F("seqCurrent()/seqNext() round-trip"));
   t->verify(beginSuccess, F("SKIPPED"));
@@ -522,6 +558,7 @@ void testFsckRecoversStaleTransaction(TestInvocation* t) {
   // single highest-risk, previously-unexercised path in this port.
   t->verify(sdStorage.begin(), F("begin() (recovery) failed"));
   if (!t->passed()) return;
+  t->verify(sdStorage.getRecoveryResult() == SDStorage::RecoveryResult::ROLLED_BACK, F("expected ROLLED_BACK"));
   t->verify(!sdStorage.exists(F("orphan.dat")), F("orphan.dat should not exist (txn was never committed)"));
 
   // ~WORK should be empty again - no leftover transaction artifacts.

@@ -48,11 +48,14 @@ class SequenceManager {
     // but couldn't be read or parsed to a legitimate (non-zero) value.
     // next() and init() never persist 0, so an existing file that yields 0
     // is always corruption or a read failure, never a real stored state.
+    // Reads a sequence's file and checks it (see SDStorage::seqCheck()).
+    FileStatus check(Sequence seq, void* testState = nullptr);
+
     uint64_t loadStoredValue(const char* seqFilename, void* testState, bool* fileExists, bool* anomalous);
 
     // The value next() would store after reading readSource: 1 for a
-    // sequence with no file yet. Returns 0, after calling errFunction, for
-    // an unreadable or corrupt file or a value that would wrap.
+    // sequence with no file yet. Returns 0 for an unreadable or damaged
+    // file, and 0 after calling errFunction for a value that would wrap.
     uint64_t followingValue(const char* readSource, void* testState);
 
     friend class SDStorage;

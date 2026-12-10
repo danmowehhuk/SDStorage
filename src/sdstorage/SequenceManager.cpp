@@ -44,6 +44,21 @@ uint64_t SequenceManager::loadStoredValue(const char* seqFilename, void* testSta
   return val.value;
 }
 
+FileStatus SequenceManager::check(Sequence seq, void* testState) {
+  char seqFilename[FileHelper::MAX_FILENAME_LENGTH];
+  FileStatus status = FileStatus::UNREADABLE;
+  if (seq.name && _fileHelper->sequenceFilename(seq, seqFilename, FileHelper::MAX_FILENAME_LENGTH)) {
+    status = _storageProvider->_findFile(seqFilename, testState);
+  }
+  if (status == FileStatus::OK) {
+    SequenceValue val;
+    FileStatus loaded = _storageProvider->_loadFromStream(seqFilename, &val, testState);
+    status = loaded == FileStatus::UNREADABLE ? FileStatus::UNREADABLE
+        : loaded == FileStatus::OK && val.value != 0 ? FileStatus::OK : FileStatus::DAMAGED;
+  }
+  return status;
+}
+
 uint64_t SequenceManager::current(Sequence seq, void* testState) {
   if (!seq.name) return 0;
   char seqFilename[FileHelper::MAX_FILENAME_LENGTH];
@@ -51,15 +66,14 @@ uint64_t SequenceManager::current(Sequence seq, void* testState) {
 
   bool fileExists = false, anomalous = false;
   uint64_t value = loadStoredValue(seqFilename, testState, &fileExists, &anomalous);
-  if (!fileExists || anomalous) {
+  if (!fileExists) {
     // Reading a sequence before seqNext()/init() has ever written it is a
     // usage error, not a legitimate "starts at 0" state - only next()'s own
-    // bootstrap path (below) is allowed to treat a missing file as 0. An
-    // existing-but-unreadable/corrupt file is likewise always an error here.
+    // bootstrap path (below) is allowed to treat a missing file as 0.
     if (_errFunction != nullptr) _errFunction();
-    return 0;
   }
-  return value;
+  // A damaged file fails without errFunction: the app can check and rebuild it
+  return anomalous ? 0 : value;
 }
 
 uint64_t SequenceManager::followingValue(const char* readSource, void* testState) {
@@ -68,10 +82,7 @@ uint64_t SequenceManager::followingValue(const char* readSource, void* testState
   // 1) - only an existing-but-unreadable/corrupt file is an error here.
   bool fileExists = false, anomalous = false;
   uint64_t curr = loadStoredValue(readSource, testState, &fileExists, &anomalous);
-  if (anomalous) {
-    if (_errFunction != nullptr) _errFunction();
-    return 0;
-  }
+  if (anomalous) return 0;
   if (curr == UINT64_MAX) {
     // Incrementing would wrap to 0, risking a collision with the sequence's
     // initial value. Let the caller's errFunction decide how to handle this

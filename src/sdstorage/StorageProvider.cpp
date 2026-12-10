@@ -357,6 +357,35 @@ bool StorageProvider::_writeNewIndex(const char* indexFilename, const char* line
   return written;
 }
 
+sdstorage::FileStatus StorageProvider::_checkFile(const char* filename, void* testState) {
+  (void)testState;  // used by the test build's mock
+  Stream* src = nullptr;
+#if defined(__SDSTORAGE_TEST)
+  src = _sd.readIndexFileStream(filename, testState);
+#elif defined(NO_ARDUINO)
+  File file;
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
+    src = &file;
+  }
+#else
+  File file = _sd.open(filename, O_RDONLY);
+  if (file && !file.isDir()) {
+    src = &file;
+  }
+#endif
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (src) {
+    ChecksumReader reader(src);
+    status = reader.verify() ? sdstorage::FileStatus::OK : sdstorage::FileStatus::DAMAGED;
+  }
+#if defined(__SDSTORAGE_TEST)
+  delete static_cast<StringStream*>(src);
+#else
+  file.close();
+#endif
+  return status;
+}
+
 bool StorageProvider::_readText(const char* filename, char* buffer, size_t bufferSize, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* src = nullptr;

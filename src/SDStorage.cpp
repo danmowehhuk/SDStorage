@@ -265,9 +265,15 @@ bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
 }
 
 sdstorage::FileStatus SDStorage::idxCheck(Index idx, void* testState) {
-  (void)idx;
-  (void)testState;
-  return sdstorage::FileStatus::UNREADABLE;
+  char idxFilename[FileHelper::MAX_FILENAME_LENGTH];
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (_fileHelper.indexFilename(idx, idxFilename, FileHelper::MAX_FILENAME_LENGTH)) {
+    status = _storageProvider._findFile(idxFilename, testState);
+    if (status == sdstorage::FileStatus::OK) {
+      status = _storageProvider._checkFile(idxFilename, testState);
+    }
+  }
+  return status;
 }
 
 bool SDStorage::idxClear(Index idx, Transaction* txn) {
@@ -282,9 +288,7 @@ bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
 }
 
 sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {
-  (void)seq;
-  (void)testState;
-  return sdstorage::FileStatus::UNREADABLE;
+  return _seqManager->check(seq, testState);
 }
 
 bool SDStorage::mkdir_P(const char* dirName, void* testState) {
@@ -427,6 +431,9 @@ bool SDStorage::removeLeftover(const char* name, bool /*isDir*/, void* capture) 
     SDStorageHal::println(name);
   }
 #endif
+  if (removed) {
+    s->noteRecovery(RecoveryResult::ROLLED_BACK);
+  }
   c->clean = removed;
   return removed;
 }

@@ -122,6 +122,14 @@ class StorageProvider {
     // so it always returns false there.
     bool _removeEntryOnly(const char* filename, void* testState = nullptr);
 
+    // Reads a whole file through its checksum line, without parsing it.
+    // Params:
+    //   filename  - the file's absolute name
+    //   testState - the mock's state, in the test build; the mock reads it as
+    //               an index
+    // Returns OK, DAMAGED, or UNREADABLE if it couldn't be opened.
+    sdstorage::FileStatus _checkFile(const char* filename, void* testState = nullptr);
+
     // Replaces an index file with one line.
     // Params:
     //   indexFilename - the index file's absolute name

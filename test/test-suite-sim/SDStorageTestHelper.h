@@ -123,6 +123,9 @@ class SDStorageTestHelper {
       SDStorage::removeLeftover(name, false, &capture);
       return capture.clean;
     }
+    void resetRecoveryResult(SDStorage* sdStorage) {
+      sdStorage->_recoveryResult = SDStorage::RecoveryResult::NONE;
+    }
     bool removeTornWorkDirMove(SDStorage* sdStorage, void* testState) {
       return sdStorage->removeTornWorkDirMove(testState);
     }
