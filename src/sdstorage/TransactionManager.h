@@ -93,6 +93,9 @@ class TransactionManager {
     // otherwise the original resolved filename. Returns nullptr if
     // `filename` isn't part of this transaction (mirrors getTmpFilename).
     char* getReadSource(Transaction* txn, const char* filename, void* testState, bool isPmem = false);
+
+    // Returns true if this transaction has erased filename.
+    bool isErased(Transaction* txn, const char* filename, bool isPmem = false);
     void cleanupTxn(Transaction* txn, void* testState = nullptr);
     // How many times each step of applying a commit is tried, and the wait
     // between tries: a card can fail an operation once and then succeed.

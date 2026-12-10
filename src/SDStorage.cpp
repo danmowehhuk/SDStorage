@@ -63,26 +63,29 @@ bool SDStorage::createWorkingDirs(void* testState) {
  * Populates the DTO with data read from a file (after prepending the root dir
  * on the filename if necessary)
  */
-bool SDStorage::load(const char* filename, StreamableDTO* dto, bool isFilenamePmem, void* testState, Transaction* txn) {
+sdstorage::FileStatus SDStorage::load(const char* filename, StreamableDTO* dto, bool isFilenamePmem,
+                                     void* testState, Transaction* txn) {
   FileHelper::Filename fname(filename, isFilenamePmem);
   char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
-  bool result = false;
-  do {
-    if (!_fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)) break;
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  bool named = _fileHelper.canonicalFilename(fname, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH);
+  if (named && txn != nullptr && _txnManager->isErased(txn, resolvedFilename)) {
+    status = sdstorage::FileStatus::MISSING;
+  } else if (named) {
     const char* readSource = resolvedFilename;
     if (txn != nullptr) {
       char* staged = _txnManager->getReadSource(txn, resolvedFilename, testState);
       if (staged) readSource = staged;
     }
-    if (_storageProvider._exists(readSource, testState)) {
-      if (!_storageProvider._loadFromStream(readSource, dto, testState)) break;
+    status = _storageProvider._findFile(readSource, testState);
+    if (status == sdstorage::FileStatus::OK) {
+      status = _storageProvider._loadFromStream(readSource, dto, testState);
     }
-    result = true;
-  } while (false);
-  return result;
+  }
+  return status;
 }
 
-bool SDStorage::load(const FlashStr* filename, StreamableDTO* dto, void* testState, Transaction* txn) {
+sdstorage::FileStatus SDStorage::load(const FlashStr* filename, StreamableDTO* dto, void* testState, Transaction* txn) {
   return load(reinterpret_cast<const char*>(filename), dto, true, testState, txn);
 }
 
@@ -236,6 +239,54 @@ bool SDStorage::mkdir(const FlashStr* dirName, void* testState) {
   return mkdir(reinterpret_cast<const char*>(dirName), true, testState);
 }
 
+bool SDStorage::listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem,
+                        void* testState) {
+  (void)dirName;
+  (void)f;
+  (void)context;
+  (void)isDirNamePmem;
+  (void)testState;
+  return false;
+}
+
+bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState) {
+  return listDir(reinterpret_cast<const char*>(dirName), f, context, true, testState);
+}
+
+bool SDStorage::moveToLost(const char* filename, bool isFilenamePmem, void* testState) {
+  (void)filename;
+  (void)isFilenamePmem;
+  (void)testState;
+  return false;
+}
+
+bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
+  return moveToLost(reinterpret_cast<const char*>(filename), true, testState);
+}
+
+sdstorage::FileStatus SDStorage::idxCheck(Index idx, void* testState) {
+  (void)idx;
+  (void)testState;
+  return sdstorage::FileStatus::UNREADABLE;
+}
+
+bool SDStorage::idxClear(Index idx, Transaction* txn) {
+  return idxClear(nullptr, idx, txn);
+}
+
+bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
+  (void)testState;
+  (void)idx;
+  (void)txn;
+  return false;
+}
+
+sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {
+  (void)seq;
+  (void)testState;
+  return sdstorage::FileStatus::UNREADABLE;
+}
+
 bool SDStorage::mkdir_P(const char* dirName, void* testState) {
   return mkdir(dirName, true, testState);
 }
@@ -321,7 +372,7 @@ bool SDStorage::finishCommit(const char* name, bool isDir, void* capture) {
           || (sharing == sdstorage::ChainSharing::SHARED && !sp._removeEntryOnly(txnPath, c->testState));
     }
     Transaction* txn = new Transaction(&s->_fileHelper, commitPath);
-    bool applied = sp._loadFromStream(commitPath, txn, c->testState)
+    bool applied = sp._loadFromStream(commitPath, txn, c->testState) == sdstorage::FileStatus::OK
         && s->_txnManager->applyChanges(txn, true, c->testState);
     if (applied) {
       s->noteRecovery(s->_txnManager->didLoseFiles() ? RecoveryResult::LOST_FILES

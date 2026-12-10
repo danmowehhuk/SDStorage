@@ -165,13 +165,39 @@ void testSaveLoadErase(TestInvocation* t) {
   t->verify(cardHoldsChecked("/TESTROOT/file1.dat", "abc=def\n"), F("file1.dat on the card isn't its content and trailer"));
 
   StreamableDTO dtoOut;
-  t->verify(sdStorage.load(F("file1.dat"), &dtoOut), F("load failed"));
+  t->verify(sdStorage.load(F("file1.dat"), &dtoOut) == sdstorage::FileStatus::OK, F("load failed"));
   if (!t->passed()) return;
   t->verifyEqual(dtoOut.get(F("abc")), F("def"));
 
   t->verify(sdStorage.erase(F("file1.dat")), F("erase failed"));
   if (!t->passed()) return;
   t->verify(!sdStorage.exists(F("file1.dat")), F("file1.dat not erased"));
+}
+
+void testLoad_statusesOnCard(TestInvocation* t) {
+  t->setName(F("load() reports OK, MISSING or DAMAGED for files on the card"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  sdStorage.erase(F("lstat1.dat"));
+  sdStorage.erase(F("lstat2.dat"));
+  StreamableDTO dtoIn;
+  dtoIn.put(F("abc"), F("def"));
+  t->verify(sdStorage.save(F("lstat1.dat"), &dtoIn), F("save failed"));
+  if (!t->passed()) return;
+  StreamableDTO dtoOut;
+  t->verify(sdStorage.load(F("lstat1.dat"), &dtoOut) == sdstorage::FileStatus::OK, F("expected OK"));
+  t->verify(sdStorage.load(F("lstat2.dat"), &dtoOut) == sdstorage::FileStatus::MISSING, F("expected MISSING"));
+  // Written without a checksum line, as a cut-short or foreign file would be
+  t->verify(cardWrite("/TESTROOT/lstat2.dat", "abc=def\n"), F("couldn't write lstat2.dat"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.load(F("lstat2.dat"), &dtoOut) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  // A well-formed checksum line that doesn't match
+  t->verify(cardWrite("/TESTROOT/lstat2.dat", "abc=def\n#00000000\n"), F("couldn't rewrite lstat2.dat"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.load(F("lstat2.dat"), &dtoOut) == sdstorage::FileStatus::DAMAGED,
+      F("expected DAMAGED for a checksum that doesn't match"));
+  cardRemove("/TESTROOT/lstat1.dat");
+  cardRemove("/TESTROOT/lstat2.dat");
 }
 
 void testSimpleStorage(TestInvocation* t) {
@@ -526,7 +552,7 @@ void testTransaction_repeatFileEdit(TestInvocation* t) {
   // Reload file2 through the still-open transaction - this must see the
   // first save's content, not the pristine original.
   StreamableDTO dtoA2;
-  t->verify(sdStorage.load(F("file2.dat"), &dtoA2, nullptr, txn), F("reload of file2 within the transaction failed"));
+  t->verify(sdStorage.load(F("file2.dat"), &dtoA2, nullptr, txn) == sdstorage::FileStatus::OK, F("reload of file2 within the transaction failed"));
   if (!t->passed()) return;
   t->verifyEqual(dtoA2.get(F("step")), F("1"), F("reload within the transaction lost the first edit"));
   dtoA2.put(F("step"), F("2"));
@@ -537,11 +563,11 @@ void testTransaction_repeatFileEdit(TestInvocation* t) {
   if (!t->passed()) return;
 
   StreamableDTO finalA;
-  t->verify(sdStorage.load(F("file2.dat"), &finalA), F("final load of file2 failed"));
+  t->verify(sdStorage.load(F("file2.dat"), &finalA) == sdstorage::FileStatus::OK, F("final load of file2 failed"));
   if (!t->passed()) return;
   t->verifyEqual(finalA.get(F("step")), F("2"), F("committed file2 does not reflect both edits"));
   StreamableDTO finalB;
-  t->verify(sdStorage.load(F("file3.dat"), &finalB), F("final load of file3 failed"));
+  t->verify(sdStorage.load(F("file3.dat"), &finalB) == sdstorage::FileStatus::OK, F("final load of file3 failed"));
   t->verifyEqual(finalB.get(F("b")), F("1"), F("committed file3 is incorrect"));
 
   // cleanup
@@ -576,7 +602,7 @@ void testTransaction_repeatFileAndIndexEdits(TestInvocation* t) {
   if (!t->passed()) return;
 
   StreamableDTO dtoA2;
-  t->verify(sdStorage.load(F("file4.dat"), &dtoA2, nullptr, txn), F("reload of file4 within the transaction failed"));
+  t->verify(sdStorage.load(F("file4.dat"), &dtoA2, nullptr, txn) == sdstorage::FileStatus::OK, F("reload of file4 within the transaction failed"));
   if (!t->passed()) return;
   t->verifyEqual(dtoA2.get(F("n")), F("1"), F("reload of file4 within the transaction lost the first edit"));
   dtoA2.put(F("n"), F("2"));
@@ -590,11 +616,11 @@ void testTransaction_repeatFileAndIndexEdits(TestInvocation* t) {
   if (!t->passed()) return;
 
   StreamableDTO finalA;
-  t->verify(sdStorage.load(F("file4.dat"), &finalA), F("final load of file4 failed"));
+  t->verify(sdStorage.load(F("file4.dat"), &finalA) == sdstorage::FileStatus::OK, F("final load of file4 failed"));
   if (!t->passed()) return;
   t->verifyEqual(finalA.get(F("n")), F("2"), F("committed file4 does not reflect both edits"));
   StreamableDTO finalB;
-  t->verify(sdStorage.load(F("file5.dat"), &finalB), F("final load of file5 failed"));
+  t->verify(sdStorage.load(F("file5.dat"), &finalB) == sdstorage::FileStatus::OK, F("final load of file5 failed"));
   t->verifyEqual(finalB.get(F("n")), F("1"), F("committed file5 is incorrect"));
   char buf[10];
   t->verify(sdStorage.idxLookup(myIdx, "file4", buf, 10), F("index lookup failed"));
@@ -650,7 +676,7 @@ void testTransaction_repeatFileIndexAndSequenceEdits(TestInvocation* t) {
   t->verify(seq2 == 2, F("second seqNext on the same transaction failed or returned the wrong value"));
   if (!t->passed()) return;
   StreamableDTO dtoA2;
-  t->verify(sdStorage.load(F("file6.dat"), &dtoA2, nullptr, txn), F("reload of file6 within the transaction failed"));
+  t->verify(sdStorage.load(F("file6.dat"), &dtoA2, nullptr, txn) == sdstorage::FileStatus::OK, F("reload of file6 within the transaction failed"));
   if (!t->passed()) return;
   t->verifyEqual(dtoA2.get(F("seqId")), F("1"), F("reload of file6 within the transaction lost the first edit"));
   dtoA2.put(F("seqId"), F("2"));
@@ -666,11 +692,11 @@ void testTransaction_repeatFileIndexAndSequenceEdits(TestInvocation* t) {
 
   t->verify(sdStorage.seqCurrent(mySeq) == 2, F("committed sequence does not reflect both advances"));
   StreamableDTO finalA;
-  t->verify(sdStorage.load(F("file6.dat"), &finalA), F("final load of file6 failed"));
+  t->verify(sdStorage.load(F("file6.dat"), &finalA) == sdstorage::FileStatus::OK, F("final load of file6 failed"));
   if (!t->passed()) return;
   t->verifyEqual(finalA.get(F("seqId")), F("2"), F("committed file6 does not reflect both edits"));
   StreamableDTO finalB;
-  t->verify(sdStorage.load(F("file7.dat"), &finalB), F("final load of file7 failed"));
+  t->verify(sdStorage.load(F("file7.dat"), &finalB) == sdstorage::FileStatus::OK, F("final load of file7 failed"));
   t->verifyEqual(finalB.get(F("n")), F("1"), F("committed file7 is incorrect"));
   char buf[10];
   t->verify(sdStorage.idxLookup(myIdx, "file6", buf, 10), F("index lookup failed"));

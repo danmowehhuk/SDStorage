@@ -72,7 +72,7 @@ void setup() {
 
   // Load the saved file back into memory
   StreamableDTO savedObj;
-  if (sdStorage.load(filename, &savedObj)) {
+  if (sdStorage.load(filename, &savedObj) == sdstorage::FileStatus::OK) {
     Serial.print(F("Reloaded "));
     Serial.print(filename);
     Serial.println(F(" into memory:"));
@@ -95,7 +95,7 @@ void setup() {
 
   // Load the saved file back into memory
   StreamableDTO savedObj2;
-  if (sdStorage.load(filename, &savedObj2)) {
+  if (sdStorage.load(filename, &savedObj2) == sdstorage::FileStatus::OK) {
     Serial.print(F("Reloaded "));
     Serial.print(filename);
     Serial.println(F(" into memory:"));

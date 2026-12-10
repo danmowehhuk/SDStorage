@@ -86,6 +86,21 @@ bool StorageProvider::_exists(const char* filename, void* testState) {
 #endif
 }
 
+sdstorage::FileStatus StorageProvider::_findFile(const char* filename, void* testState) {
+  (void)testState;  // used by the test build's mock
+#if defined(__SDSTORAGE_TEST)
+  return _sd.findFile(filename, testState);
+#elif defined(NO_ARDUINO)
+  FILINFO info;
+  FRESULT result = f_stat(filename, &info);
+  return result == FR_OK ? sdstorage::FileStatus::OK
+      : result == FR_NO_FILE || result == FR_NO_PATH ? sdstorage::FileStatus::MISSING
+      : sdstorage::FileStatus::UNREADABLE;
+#else
+  return _sd.exists(filename) ? sdstorage::FileStatus::OK : sdstorage::FileStatus::MISSING;
+#endif
+}
+
 bool StorageProvider::_mkdir(const char* filename, void* testState) {
   (void)testState;  // used by the test build's mock
 #if defined(__SDSTORAGE_TEST)
@@ -256,28 +271,37 @@ bool StorageProvider::_removeEntryOnly(const char* filename, void* testState) {
 #endif
 }
 
-bool StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {
+sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* src = nullptr;
 #if defined(__SDSTORAGE_TEST)
   src = _sd.loadFileStream(filename, testState);
 #elif defined(NO_ARDUINO)
   File file;
-  file.open(filename, FA_READ);
-  src = &file;
+  if (file.open(filename, FA_READ)) {
+    src = &file;
+  }
 #else
   File file = _sd.open(filename, FILE_READ);
-  src = &file;
+  if (file) {
+    src = &file;
+  }
 #endif
-  ChecksumReader reader(src);
-  bool result = _streams.load(&reader, dto) && reader.verify();
+  sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+  if (src) {
+    ChecksumReader reader(src);
+    bool loaded = _streams.load(&reader, dto);
+    // Always, so damage reads as DAMAGED even when the DTO also refused it
+    bool verified = reader.verify();
+    status = !verified ? sdstorage::FileStatus::DAMAGED
+        : !loaded ? sdstorage::FileStatus::REJECTED : sdstorage::FileStatus::OK;
+  }
 #if defined(__SDSTORAGE_TEST)
-  StringStream* ss = static_cast<StringStream*>(src);
-  delete ss;
+  delete static_cast<StringStream*>(src);
 #else
   file.close();
 #endif
-  return result;
+  return status;
 }
 
 bool StorageProvider::_writeToStream(const char* filename, StreamableDTO* dto, void* testState) {

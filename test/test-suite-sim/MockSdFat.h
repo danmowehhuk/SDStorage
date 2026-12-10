@@ -11,6 +11,7 @@
 #include <string.h>
 #include <StringStream.h>
 #include "../../src/sdstorage/ChainSharing.h"
+#include "../../src/sdstorage/FileStatus.h"
 
 static const char _MOCK_TESTROOT[] PROGMEM = "TESTROOT";
 
@@ -119,6 +120,10 @@ class MockSdFat {
       char* writeTextFilenameCaptor = nullptr;
       bool onWriteTextFails = false;
       bool onWriteFileFails = false;
+      // Makes loadFileStream() fail, as opening a file the card can't read does
+      bool onLoadFileFails = false;
+      // Makes findFile() report a card error instead of asking exists()
+      bool onFindFileFails = false;
       uint16_t idxBytesRead = 0;
       StringStream writeDataCaptor;
       StringStream writeTxnDataCaptor;
@@ -180,6 +185,15 @@ class MockSdFat {
         result = ts->onExistsReturn[ts->existsCallCount++];
       }
       return result;
+    };
+
+    sdstorage::FileStatus findFile(const char* filename, void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;
+      if (!ts->onFindFileFails) {
+        status = exists(filename, testState) ? sdstorage::FileStatus::OK : sdstorage::FileStatus::MISSING;
+      }
+      return status;
     };
 
     bool remove(const char* filename, void* testState) {
@@ -255,8 +269,7 @@ class MockSdFat {
       if (ts->loadFilenameCaptor) free(ts->loadFilenameCaptor);
       ts->loadFilenameCaptor = nullptr;
       ts->loadFilenameCaptor = strdup(filename);
-      StringStream* ss = new StringStream(ts->onLoadData);
-      return ss;
+      return ts->onLoadFileFails ? nullptr : new StringStream(ts->onLoadData);
     };
 
     bool isDirectory(const char* filename, void* testState) {

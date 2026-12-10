@@ -19,6 +19,7 @@
 #include <StreamableDTO.h>
 #include <StreamableManager.h>
 #include "sdstorage/FileHelper.h"
+#include "sdstorage/FileStatus.h"
 #include "sdstorage/IndexManager.h"
 #include "sdstorage/SequenceManager.h"
 #include "sdstorage/SimpleSDStorage.h"
@@ -80,6 +81,8 @@ class SDStorage {
     enum class RecoveryResult : uint8_t {
       NONE,              // no commit needed finishing (unfinished
                          // transactions are rolled back, unreported)
+      ROLLED_BACK,       // an unfinished transaction was rolled back; not
+                         // reported yet
       FINISHED_COMMITS,  // interrupted commits were finished
       LOST_FILES,        // a commit's change couldn't be applied, so its file
                          // is now missing
@@ -119,8 +122,26 @@ class SDStorage {
     bool mkdir(const char* dirName, bool isDirNamePmem = false, void* testState = nullptr);
     bool mkdir(const FlashStr* dirName, void* testState = nullptr);
     bool mkdir_P(const char* dirName, void* testState = nullptr);
-    bool load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false, void* testState = nullptr, Transaction* txn = nullptr);
-    bool load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr, Transaction* txn = nullptr);
+
+    // Loads a DTO from a file. In a transaction that has already written
+    // the file, it loads the transaction's copy.
+    // Params:
+    //   filename       - the file's name
+    //   dto            - gets the file's contents: untouched if MISSING or
+    //                    UNREADABLE, and not to be trusted if DAMAGED or
+    //                    REJECTED
+    //   isFilenamePmem - whether filename is in PROGMEM
+    //   testState      - the mock's state, in the test build
+    //   txn            - the transaction to read through, or nullptr
+    // Returns OK, MISSING, DAMAGED (its checksum line is missing or wrong),
+    // REJECTED (it's whole but the DTO refused it) or UNREADABLE (a bad name,
+    // or a card error; with SdFat a card error while finding the file reads
+    // as MISSING).
+    sdstorage::FileStatus load(const char* filename, StreamableDTO* dto, bool isFilenamePmem = false,
+                               void* testState = nullptr, Transaction* txn = nullptr);
+    sdstorage::FileStatus load(const FlashStr* filename, StreamableDTO* dto, void* testState = nullptr,
+                               Transaction* txn = nullptr);
+
     bool save(const char* filename, StreamableDTO* dto, Transaction* txn = nullptr, bool isFilenamePmem = false);
     bool save(void* testState, const char* filename, StreamableDTO* dto, Transaction* txn = nullptr, bool isFilenamePmem = false);
     bool save(const FlashStr* filename, StreamableDTO* dto, Transaction* txn = nullptr);
@@ -140,6 +161,45 @@ class SDStorage {
      * as a setting with a default to fall back on (see SimpleSDStorage).
      */
     SimpleSDStorage* getSimpleSDStorage() { return &_simpleStorage; };
+
+    // Called by listDir() for each entry.
+    // Params:
+    //   name    - the entry's name, without its directory
+    //   isDir   - whether the entry is a directory
+    //   context - what listDir() was given
+    // Returns true to go on to the next entry, false to stop.
+    typedef bool (*DirEntryFunction)(const char* name, bool isDir, void* context);
+
+    // Calls f for each entry in a directory, one at a time, until f returns
+    // false. The work and lost-and-found dirs are skipped. f may load, erase
+    // or moveToLost() the entry it's given, and write files in other
+    // directories.
+    // Params:
+    //   dirName       - the directory's name
+    //   f             - called with each entry
+    //   context       - passed to f
+    //   isDirNamePmem - whether dirName is in PROGMEM
+    //   testState     - the mock's state, in the test build
+    // Returns false if the name is bad or the directory couldn't be read.
+    // Not implemented yet: always returns false.
+    bool listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem = false,
+                 void* testState = nullptr);
+    bool listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState = nullptr);
+
+    // Moves a file into a new numbered dir in the lost-and-found dir, keeping
+    // its name, for an app that finds it damaged. It copies the file, then
+    // erases the original through a transaction, so a cut part way leaves
+    // two separate copies. SDStorage never calls it itself.
+    // Params:
+    //   filename       - the file's name
+    //   isFilenamePmem - whether filename is in PROGMEM
+    //   testState      - the mock's state, in the test build
+    // Returns true if the file was copied and the original erased; false for
+    // a bad name, a missing file or a directory, a full lost-and-found dir,
+    // or a failed copy, which erases nothing.
+    // Not implemented yet: always returns false.
+    bool moveToLost(const char* filename, bool isFilenamePmem = false, void* testState = nullptr);
+    bool moveToLost(const FlashStr* filename, void* testState = nullptr);
 
     /*
      * INDEX OPERATIONS
@@ -209,6 +269,28 @@ class SDStorage {
       free(ramKey);
       return result;
     };
+
+    // Reads a whole index and checks its checksum line. Lookups and searches
+    // read only part of an index, so they don't.
+    // Params:
+    //   idx       - the index
+    //   testState - the mock's state, in the test build
+    // Returns OK, MISSING, DAMAGED, or UNREADABLE for a bad name or a file
+    // the card couldn't open.
+    // Not implemented yet: always returns UNREADABLE.
+    sdstorage::FileStatus idxCheck(Index idx, void* testState = nullptr);
+
+    // Replaces an index with an empty one, ignoring what it holds, so it can
+    // be rebuilt with upserts in the same transaction.
+    // Params:
+    //   testState - the mock's state, in the test build
+    //   idx       - the index
+    //   txn       - the transaction to stage it in, or nullptr for its own
+    // Returns true if the empty index was written.
+    // Not implemented yet: always returns false.
+    bool idxClear(Index idx, Transaction* txn = nullptr);
+    bool idxClear(void* testState, Index idx, Transaction* txn = nullptr);
+
     bool idxPrefixSearch(Index idx, SearchResults* results, void* testState = nullptr) {
       return _idxManager->idxPrefixSearch(idx, results, testState);
     };
@@ -272,6 +354,11 @@ class SDStorage {
     bool seqInit(void* testState, Sequence seq, uint64_t initialValue, Transaction* txn = nullptr) {
       return _seqManager->init(testState, seq, initialValue, txn);
     };
+
+    // Reads a sequence's file and checks it, as idxCheck() does an index's.
+    // A file holding 0, which no sequence stores, is DAMAGED.
+    // Not implemented yet: always returns UNREADABLE.
+    sdstorage::FileStatus seqCheck(Sequence seq, void* testState = nullptr);
 
 
     /*
