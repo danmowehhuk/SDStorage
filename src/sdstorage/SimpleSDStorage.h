@@ -11,8 +11,10 @@
 /*
  * Reads and writes small text files under SDStorage's root directory. Each
  * write is its own transaction: the old file stays whole until the new one
- * is on the card. Don't use it on files that SDStorage's other operations
- * write.
+ * is on the card, and a failed commit blocks every write until begin() runs
+ * again, as any other does. Don't use it on files that SDStorage's other
+ * operations write: a write to a file an open transaction holds never
+ * returns.
  *
  * Get it from SDStorage::getSimpleSDStorage(), after SDStorage::begin().
  */

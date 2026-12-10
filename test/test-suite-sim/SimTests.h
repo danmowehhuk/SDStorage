@@ -585,6 +585,21 @@ void testSimpleWrite_invalidName(TestInvocation* t) {
   t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
 }
 
+void testSimpleWrite_directoryIsntReplaced(TestInvocation* t) {
+  t->setName(F("A simple write to a directory's name fails and leaves the directory"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // dir1 exists
+  ts.onExistsReturn[1] = false; // its tmp file doesn't exist yet
+  ts.onExistsReturn[2] = true; // the tmp file, when a commit is applied
+  ts.onExistsReturn[3] = true; // dir1, when a commit is applied
+  ts.onIsDirectoryReturn = true;
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(!sdStorage->getSimpleSDStorage()->write(F("dir1"), "ABCD1234", &ts), F("Write should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr, F("Nothing should have been written"));
+  t->verify(ts.removeCallCount == 0, F("Nothing should have been removed"));
+}
+
 void testSimpleWrite_makesDirs(TestInvocation* t) {
   t->setName(F("Simple storage makes the directories a write needs"));
   MockSdFat::TestState ts;
