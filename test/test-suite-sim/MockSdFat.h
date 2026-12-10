@@ -78,6 +78,20 @@ class MockSdFat {
       bool onExistsAlwaysReturn = false;
       bool onIsDirectoryReturn = false;
       bool onRemoveReturn = false;
+      // Returned by the first removeReturnsCount calls to remove(), before
+      // onRemoveReturn; likewise for rename().
+      bool onRemoveReturns[8] = { false };
+      uint8_t removeReturnsCount = 0;
+      uint8_t removeCallCount = 0;
+      bool onRenameReturns[8] = { false };
+      uint8_t renameReturnsCount = 0;
+      uint8_t renameCallCount = 0;
+      bool onShareChainReturn = false;
+      bool onRemoveEntryOnlyReturn = false;
+      char* removeEntryOnlyCaptor = nullptr;
+      // The names listDir() reports, one per line; nullptr is an empty
+      // directory.
+      char* onListDirNames = nullptr;
       bool onRemoveTreeReturn = false;
       bool onRenameReturn = false;
       uint8_t mkdirCallCount = 0;
@@ -115,6 +129,10 @@ class MockSdFat {
         if (readIdxFilenameCaptor) free(readIdxFilenameCaptor);
         if (writeIdxFilenameCaptor) free(writeIdxFilenameCaptor);
         if (onReadTextData) free(onReadTextData);
+        if (removeEntryOnlyCaptor) free(removeEntryOnlyCaptor);
+        if (onListDirNames) free(onListDirNames);
+        removeEntryOnlyCaptor = nullptr;
+        onListDirNames = nullptr;
         if (readTextFilenameCaptor) free(readTextFilenameCaptor);
         if (writeTextFilenameCaptor) free(writeTextFilenameCaptor);
         mkdirCaptor = nullptr;
@@ -160,7 +178,8 @@ class MockSdFat {
       if (ts->removeCaptor) free(ts->removeCaptor);
       ts->removeCaptor = nullptr;
       ts->removeCaptor = strdup(filename);
-      return ts->onRemoveReturn;
+      uint8_t call = ts->removeCallCount++;
+      return call < ts->removeReturnsCount ? ts->onRemoveReturns[call] : ts->onRemoveReturn;
     };
 
     bool removeTree(const char* dirName, void* testState) {
@@ -178,7 +197,33 @@ class MockSdFat {
       if (ts->renameNewCaptor) free(ts->renameNewCaptor);
       ts->renameNewCaptor = nullptr;
       ts->renameNewCaptor = strdup(newFilename);
-      return ts->onRenameReturn;
+      uint8_t call = ts->renameCallCount++;
+      return call < ts->renameReturnsCount ? ts->onRenameReturns[call] : ts->onRenameReturn;
+    };
+
+    bool removeEntryOnly(const char* filename, void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      if (ts->removeEntryOnlyCaptor) free(ts->removeEntryOnlyCaptor);
+      ts->removeEntryOnlyCaptor = strdup(filename);
+      return ts->onRemoveEntryOnlyReturn;
+    };
+
+    bool listDir(const char* dirName, bool (*f)(const char*, bool, void*), void* capture,
+                 void* testState) {
+      (void)dirName;
+      TestState* ts = static_cast<TestState*>(testState);
+      bool more = true;
+      for (const char* name = ts->onListDirNames; more && name && *name; ) {
+        const char* end = strchr(name, '\n');
+        size_t length = end ? static_cast<size_t>(end - name) : strlen(name);
+        char entry[13];
+        if (length >= sizeof(entry)) length = sizeof(entry) - 1;
+        memcpy(entry, name, length);
+        entry[length] = '\0';
+        more = f(entry, false, capture);
+        name = end ? end + 1 : name + length;
+      }
+      return true;
     };
 
     Stream* loadFileStream(const char* filename, void* testState) {

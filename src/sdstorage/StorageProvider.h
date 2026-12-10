@@ -10,6 +10,7 @@
   #include "../hal/File.h"
   #include <BareMetalHAL.h>
   #include "avr/fatfs/ff.h"
+  #include "avr/fatfs/ffext.h"
   #include "avr/fatfs/sdcard.h"
 #else
   #include <SdFat.h>
@@ -70,6 +71,34 @@ class StorageProvider {
     // Removes dirName and everything in it; true if it doesn't exist.
     bool _removeTree(const char* dirName, void* testState = nullptr);
     bool _rename(const char* oldFilename, const char* newFilename, void* testState = nullptr);
+
+    // Called by _listDir() for each entry.
+    // Params:
+    //   name    - the entry's name, without its directory
+    //   isDir   - whether the entry is a directory
+    //   capture - what _listDir() was given
+    // Returns true to go on to the next entry, false to stop.
+    typedef bool (*DirEntryFunction)(const char* name, bool isDir, void* capture);
+
+    // Calls f for each entry in a directory, until f returns false. f may
+    // remove the entry it's given.
+    // Params:
+    //   dirName   - the directory's absolute name
+    //   f         - called with each entry
+    //   capture   - passed to f
+    //   testState - the mock's state, in the test build
+    // Returns false if the directory couldn't be read.
+    bool _listDir(const char* dirName, DirEntryFunction f, void* capture, void* testState = nullptr);
+
+    // Whether both entries exist and start at the same cluster, so they share
+    // one chain, as a rename cut short between its two directory writes leaves
+    // them. Empty files share nothing.
+    bool _shareChain(const char* filename, const char* otherFilename, void* testState = nullptr);
+
+    // Removes an entry, file or directory, and leaves its cluster chain
+    // allocated, for an entry that shares its chain with another. SdFat can't,
+    // so it always returns false there.
+    bool _removeEntryOnly(const char* filename, void* testState = nullptr);
     bool _writeIndexLine(const char* indexFilename, const char* line, void* testState = nullptr);
 
     // Reads a whole file as text.

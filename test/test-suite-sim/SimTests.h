@@ -1727,4 +1727,40 @@ void testIdxPrefixSearch_largeIndexPrefixIsKey(TestInvocation *t) {
 }
 
 
+
+// Collects the names _listDir() reports, as "A|B|", stopping after maxNames.
+struct ListCapture {
+  char names[48] = "";
+  uint8_t count = 0;
+  uint8_t maxNames = 255;
+};
+
+bool captureName(const char* name, bool /*isDir*/, void* capture) {
+  ListCapture* c = static_cast<ListCapture*>(capture);
+  strcat(c->names, name);
+  strcat(c->names, "|");
+  c->count++;
+  return c->count < c->maxNames;
+}
+
+void testListDir_callsForEachName(TestInvocation *t) {
+  t->setName(F("_listDir() reports each name in order"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.TMP\nB.CMT\n");
+  ListCapture capture;
+  t->verify(helper.listDir(sdStorage, "/TESTROOT/~WORK", captureName, &capture, &ts), F("_listDir failed"));
+  t->verifyEqual(capture.names, F("A.TMP|B.CMT|"));
+}
+
+void testListDir_stopsWhenFunctionReturnsFalse(TestInvocation *t) {
+  t->setName(F("_listDir() stops when the function returns false"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.TMP\nB.CMT\n");
+  ListCapture capture;
+  capture.maxNames = 1;
+  t->verify(helper.listDir(sdStorage, "/TESTROOT/~WORK", captureName, &capture, &ts), F("_listDir failed"));
+  t->verifyEqual(capture.names, F("A.TMP|"));
+}
+
+
 #endif

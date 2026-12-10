@@ -56,6 +56,10 @@ class SDStorageTestHelper {
     bool getIndexFilename(SDStorage* sdStorage, Index idx, char* buffer, size_t bufferSize) {
       return sdStorage->_fileHelper.indexFilename(idx, buffer, bufferSize);
     };
+    bool listDir(SDStorage* sdStorage, const char* dirName, StorageProvider::DirEntryFunction f,
+                 void* capture, void* testState) {
+      return sdStorage->_storageProvider._listDir(dirName, f, capture, testState);
+    }
     char* getSeqDir(SDStorage* sdStorage) {
       return sdStorage->_fileHelper.getSeqDir();
     };

@@ -174,6 +174,78 @@ bool StorageProvider::_rename(const char* oldFilename, const char* newFilename, 
 #endif
 }
 
+bool StorageProvider::_listDir(const char* dirName, DirEntryFunction f, void* capture, void* testState) {
+  (void)testState;  // used by the test build's mock
+  bool listed = false;
+#if defined(__SDSTORAGE_TEST)
+  listed = _sd.listDir(dirName, f, capture, testState);
+#elif defined(NO_ARDUINO)
+  FATFS_DIR dir;
+  if (f_opendir(&dir, dirName) == FR_OK) {
+    FILINFO info;
+    bool more = true;
+    listed = true;
+    while (more && listed) {
+      listed = f_readdir(&dir, &info) == FR_OK;
+      more = listed && info.fname[0] && f(info.fname, info.fattrib & AM_DIR, capture);
+    }
+    f_closedir(&dir);
+  }
+#else
+  File dir = _sd.open(dirName, O_RDONLY);
+  if (dir && dir.isDir()) {
+    File entry;
+    bool more = true;
+    listed = true;
+    while (more && entry.openNext(&dir, O_RDONLY)) {
+      char name[13];
+      bool named = entry.getName(name, sizeof(name)) > 0;
+      bool isDir = entry.isDir();
+      entry.close();
+      listed = named;
+      more = named && f(name, isDir, capture);
+    }
+  }
+  dir.close();
+#endif
+  return listed;
+}
+
+bool StorageProvider::_shareChain(const char* filename, const char* otherFilename, void* testState) {
+  (void)testState;  // used by the test build's mock
+#if defined(__SDSTORAGE_TEST)
+  (void)filename;
+  (void)otherFilename;
+  return static_cast<MockSdFat::TestState*>(testState)->onShareChainReturn;
+#elif defined(NO_ARDUINO)
+  DWORD cluster = 0;
+  DWORD otherCluster = 0;
+  return f_getclust(filename, &cluster) == FR_OK && f_getclust(otherFilename, &otherCluster) == FR_OK
+      && cluster != 0 && cluster == otherCluster;
+#else
+  // A cluster's first sector stands in for the cluster: File has no public
+  // start cluster.
+  File file = _sd.open(filename, O_RDONLY);
+  File other = _sd.open(otherFilename, O_RDONLY);
+  bool shared = file && other && file.firstSector() != 0 && file.firstSector() == other.firstSector();
+  file.close();
+  other.close();
+  return shared;
+#endif
+}
+
+bool StorageProvider::_removeEntryOnly(const char* filename, void* testState) {
+  (void)testState;  // used by the test build's mock
+#if defined(__SDSTORAGE_TEST)
+  return _sd.removeEntryOnly(filename, testState);
+#elif defined(NO_ARDUINO)
+  return f_unlink_entry(filename) == FR_OK;
+#else
+  (void)filename;
+  return false;
+#endif
+}
+
 bool StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {
   (void)testState;  // used by the test build's mock
   Stream* src = nullptr;

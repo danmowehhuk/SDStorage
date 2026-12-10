@@ -106,7 +106,9 @@ void setup() {
     testIdxPrefixSearch_over10Matches,
     testIdxPrefixSearch_largeIndex,
     testIdxPrefixSearch_largeIndexEmptyPrefix,
-    testIdxPrefixSearch_largeIndexPrefixIsKey
+    testIdxPrefixSearch_largeIndexPrefixIsKey,
+    testListDir_callsForEachName,
+    testListDir_stopsWhenFunctionReturnsFalse
   };
 
   runTestSuiteShowMem(tests, before, nullptr);
