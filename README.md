@@ -331,9 +331,9 @@ In this example, we start a transaction, then call save and idxUpsert including 
 > an implicit transaction. If the file or index was NOT part of your explicit transaction, then the write
 > operation will happen immediately, not as part of your transaction.
 
-## Simple Files Without Transactions
+## Simple Text Files
 
-For small text files that don't need transactions, such as a setting with a default to fall back on, `getSimpleSDStorage()` returns a `SimpleSDStorage` that reads and writes whole files under the root directory:
+For small text files, such as a setting, `getSimpleSDStorage()` returns a `SimpleSDStorage` that reads and writes whole files under the root directory:
 
 ```cpp
 SimpleSDStorage* simple = sdStorage.getSimpleSDStorage();
@@ -348,4 +348,4 @@ if (!simple->read(F("setting.txt"), buffer, sizeof(buffer))) {
 }
 ```
 
-`write(...)` creates any directories in the file's name that don't exist yet; each must be a valid FAT16 name. It replaces the file in place, outside any transaction, so losing power part way through can leave it cut short or empty. Use it only for data you can afford to lose, and not on files that `SDStorage`'s other operations write.
+`write(...)` creates any directories in the file's name that don't exist yet; each must be a valid FAT16 name. Each write is its own transaction, so the old file stays whole until the new one is on the card, and a write that a reset interrupts is finished or rolled back by the next `begin()`. That costs a commit: on an ATmega2560 with a typical SD card, a short write takes about 360 ms, where writing the file in place took about 55 ms. Don't use it on files that `SDStorage`'s other operations write.

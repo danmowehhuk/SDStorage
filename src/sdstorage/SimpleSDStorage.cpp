@@ -31,10 +31,19 @@ bool SimpleSDStorage::read(FileHelper::Filename filename, char* buffer, size_t b
 
 bool SimpleSDStorage::write(FileHelper::Filename filename, const char* text, void* testState) {
   char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
-  return text
-    && _fileHelper->canonicalFilename(filename, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)
-    && makeParentDirs(resolvedFilename, testState)
-    && _storageProvider->_writeText(resolvedFilename, text, testState);
+  bool written = false;
+  Transaction* txn = nullptr;
+  if (text
+      && _fileHelper->canonicalFilename(filename, resolvedFilename, FileHelper::MAX_FILENAME_LENGTH)
+      && makeParentDirs(resolvedFilename, testState)) {
+    txn = _txnManager->beginTxn(testState, resolvedFilename);
+  }
+  if (txn) {
+    char* tmpFilename = _txnManager->getTmpFilename(txn, resolvedFilename);
+    bool staged = tmpFilename && _storageProvider->_writeText(tmpFilename, text, testState);
+    written = _txnManager->finalizeTxn(txn, true, staged, testState);
+  }
+  return written;
 }
 
 bool SimpleSDStorage::makeParentDirs(char* resolvedFilename, void* testState) {
