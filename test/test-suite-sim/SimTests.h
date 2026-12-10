@@ -2755,6 +2755,58 @@ void testIdxClear_thenUpsertInSameTxn(TestInvocation* t) {
   sdStorage->abortTxn(txn, &ts);
 }
 
+void testMoveToLost_copiesThenErases(TestInvocation* t) {
+  t->setName(F("moveToLost() copies a file into a new ~LOST dir as it is, then erases it"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;  // A.DAT exists
+  ts.onExistsReturn[1] = false; // ~LOST/1 doesn't
+  ts.onExistsReturn[2] = true;  // ~LOST does
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  ts.onReadTextData[1] = 'X';
+  t->verify(sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost failed"));
+  t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/~LOST/1"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/~LOST/1/A.DAT"));
+  t->verifyEqual(ts.writeTextDataCaptor.get(), ts.onReadTextData);
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/A.DAT"));
+}
+
+void testMoveToLost_copyFailsErasesNothing(TestInvocation* t) {
+  t->setName(F("moveToLost() erases nothing when the copy fails"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;  // A.DAT exists
+  ts.onExistsReturn[1] = false; // ~LOST/1 doesn't
+  ts.onExistsReturn[2] = true;  // ~LOST does
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  ts.onWriteTextFails = true;
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been erased"));
+}
+
+void testMoveToLost_missingFile(TestInvocation* t) {
+  t->setName(F("moveToLost() of a missing file fails and writes nothing"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false;
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr && ts.mkdirCaptor == nullptr, F("nothing should have been written"));
+}
+
+void testMoveToLost_lostFullLeavesOriginal(TestInvocation* t) {
+  t->setName(F("moveToLost() with every ~LOST dir taken fails, leaving the file"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true; // A.DAT, and ~LOST/1 to ~LOST/999
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.mkdirCaptor == nullptr && ts.writeTextFilenameCaptor == nullptr, F("nothing should have been written"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been erased"));
+}
+
 void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
   t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
   MockSdFat::TestState ts;

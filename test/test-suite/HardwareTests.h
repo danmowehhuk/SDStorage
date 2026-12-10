@@ -1190,6 +1190,53 @@ void testFsck_damagedCommitFileMovesWorkDir(TestInvocation* t) {
   cardRemove(named);
 }
 
+void testMoveToLost_onCard(TestInvocation* t) {
+  t->setName(F("moveToLost() moves a damaged file into ~LOST, bytes and all"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardWrite("/TESTROOT/MVL.DAT", "abc=def\n#00000000\n"), F("couldn't write MVL.DAT"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.moveToLost(F("MVL.DAT")), F("moveToLost failed"));
+  t->verify(!cardExists("/TESTROOT/MVL.DAT"), F("the original is still there"));
+  char text[24];
+  t->verify(cardRead("/TESTROOT/~LOST/1/MVL.DAT", text, sizeof(text)), F("~LOST/1/MVL.DAT is missing"));
+  t->verifyEqual(text, F("abc=def\n#00000000\n"), F("~LOST/1/MVL.DAT differs from the original"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
+// Gathers listDir()'s names as "NAME,", moving MVDIR/W2.DAT into ~LOST when
+// it's listed.
+bool gatherAndMoveW2(const char* name, bool isDir, void* context) {
+  (void)isDir;
+  char* names = static_cast<char*>(context);
+  strncat(names, name, 63 - strlen(names));
+  strncat(names, ",", 63 - strlen(names));
+  return strcmp(name, "W2.DAT") != 0 || sdStorage.moveToLost(F("MVDIR/W2.DAT"));
+}
+
+void testListDir_moveToLostWhileListing(TestInvocation* t) {
+  t->setName(F("listDir() goes on listing after its callback moves an entry into ~LOST"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  helper.removeTree(&sdStorage, "/TESTROOT/MVDIR");
+  sdStorage.mkdir(F("MVDIR"));
+  StreamableDTO dto;
+  dto.put(F("abc"), F("def"));
+  t->verify(sdStorage.save(F("MVDIR/W1.DAT"), &dto) && sdStorage.save(F("MVDIR/W2.DAT"), &dto)
+      && sdStorage.save(F("MVDIR/W3.DAT"), &dto) && sdStorage.save(F("MVDIR/W4.DAT"), &dto), F("saves failed"));
+  if (!t->passed()) return;
+  char names[64] = "";
+  t->verify(sdStorage.listDir(F("MVDIR"), gatherAndMoveW2, names), F("listDir failed"));
+  t->verify(strstr(names, "W1.DAT,") && strstr(names, "W3.DAT,") && strstr(names, "W4.DAT,"),
+      F("expected W1, W3 and W4 to be listed"));
+  t->verify(cardExists("/TESTROOT/~LOST/1/W2.DAT") && !cardExists("/TESTROOT/MVDIR/W2.DAT"),
+      F("W2.DAT should have moved into ~LOST"));
+  helper.removeTree(&sdStorage, "/TESTROOT/MVDIR");
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
 void testPurge_keepsLostDir(TestInvocation* t) {
   t->setName(F("purge() keeps ~LOST"));
   t->verify(beginSuccess, F("SKIPPED"));

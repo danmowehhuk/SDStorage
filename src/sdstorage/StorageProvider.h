@@ -148,6 +148,15 @@ class StorageProvider {
     // Returns true if the index was written, false otherwise.
     bool _writeNewIndex(const char* indexFilename, const char* line, void* testState = nullptr);
 
+    // Copies a file's bytes as they are, checksum line and all.
+    // Params:
+    //   filename    - the file's absolute name
+    //   newFilename - the copy's absolute name; replaced if it exists
+    //   testState   - the mock's state, in the test build; the mock reads and
+    //                 writes text streams
+    // Returns true if every byte was read and written.
+    bool _copyFile(const char* filename, const char* newFilename, void* testState = nullptr);
+
     // Reads a whole file as text.
     // Params:
     //   filename   - the file's absolute name

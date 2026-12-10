@@ -129,6 +129,8 @@ void setup() {
     testFsck_uncleanableWorkDirMovesToLost,
     testFsck_unappliableEntryIsLost,
     testFsck_damagedCommitFileMovesWorkDir,
+    testMoveToLost_onCard,
+    testListDir_moveToLostWhileListing,
     testPurge_keepsLostDir
   };
 

@@ -278,10 +278,31 @@ bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* conte
 }
 
 bool SDStorage::moveToLost(const char* filename, bool isFilenamePmem, void* testState) {
-  (void)filename;
-  (void)isFilenamePmem;
-  (void)testState;
-  return false;
+  char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
+  char name[FileHelper::MAX_FILENAME_LENGTH];
+  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+  char copyPath[FileHelper::MAX_FILENAME_LENGTH];
+  const char* lostDir = _fileHelper.getLostDir();
+  bool moved = filename
+      && _fileHelper.canonicalFilename(FileHelper::Filename(filename, isFilenamePmem), resolvedFilename,
+                                       sizeof(resolvedFilename))
+      && _storageProvider._findFile(resolvedFilename, testState) == sdstorage::FileStatus::OK
+      && !_storageProvider._isDir(resolvedFilename, testState)
+      && FileHelper::getFilenameFromFullName(resolvedFilename, name, sizeof(name));
+  uint16_t number = moved ? getLowestUnusedLostNumber(testState) : MAX_LOST_DIRS + 1;
+  moved = moved && number <= MAX_LOST_DIRS && toLostPath(number, lostPath);
+  if (moved) {
+    int n = snprintf_P(copyPath, sizeof(copyPath), PATH_FORMAT, lostPath, name);
+    moved = n > 0 && n < static_cast<int>(sizeof(copyPath));
+  }
+  // A cut before the erase leaves two separate copies, never two entries on
+  // one chain, as a rename cut short would
+  moved = moved
+      && (_storageProvider._exists(lostDir, testState) || _storageProvider._mkdir(lostDir, testState))
+      && _storageProvider._mkdir(lostPath, testState)
+      && _storageProvider._copyFile(resolvedFilename, copyPath, testState)
+      && _storageProvider._remove(resolvedFilename, testState);
+  return moved;
 }
 
 bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {

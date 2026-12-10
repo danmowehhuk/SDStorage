@@ -185,8 +185,8 @@ class SDStorage {
 
     // Moves a file into a new numbered dir in the lost-and-found dir, keeping
     // its name, for an app that finds it damaged. It copies the file, then
-    // erases the original through a transaction, so a cut part way leaves
-    // two separate copies. SDStorage never calls it itself.
+    // erases the original, so a cut part way leaves two separate copies.
+    // SDStorage never calls it itself.
     // Params:
     //   filename       - the file's name
     //   isFilenamePmem - whether filename is in PROGMEM
@@ -194,7 +194,6 @@ class SDStorage {
     // Returns true if the file was copied and the original erased; false for
     // a bad name, a missing file or a directory, a full lost-and-found dir,
     // or a failed copy, which erases nothing.
-    // Not implemented yet: always returns false.
     bool moveToLost(const char* filename, bool isFilenamePmem = false, void* testState = nullptr);
     bool moveToLost(const FlashStr* filename, void* testState = nullptr);
 
