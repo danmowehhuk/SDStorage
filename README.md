@@ -77,6 +77,52 @@ To check one, `idxCheck(idx)` reads the whole index and `seqCheck(seq)` the sequ
 
 Files written by SDStorage 1.x, or edited by hand or on a PC, have no valid checksum line, so the reads above fail on them. Lookups and searches in such an index can miss entries or return wrong values, since they take its last 11 bytes for the checksum line. A card used with 1.x must be purged or re-created.
 
+**Rebuilding:** an index holds what can be found in the files it covers, so a damaged one can be rebuilt from them:
+
+- `listDir(dir, f, context)` calls `f(name, isDir, context)` once per entry in a directory, one at a time, until `f` returns `false`. Listing the root (`"/"`) skips the work and lost-and-found directories. `f` may load, erase or `moveToLost()` the entry it's given, and write files in other directories.
+- `idxClear(idx, txn)` replaces an index with an empty one without reading it. Follow it with an `idxUpsert(...)` for each entry, in the same transaction, then commit: a reset part way leaves the old index.
+- `moveToLost(filename)` puts a file that won't load into a new numbered directory under `~LOST`, keeping its name: it copies the bytes as they are, then erases the original, so a reset part way leaves two separate copies. SDStorage never calls it on its own.
+- `seqInit(seq, value)` sets a damaged sequence's value again.
+
+```cpp
+struct Rebuild {
+    Transaction* txn;
+    bool ok = true;
+};
+
+bool reindex(const char* name, bool isDir, void* context) {
+    Rebuild* rebuild = static_cast<Rebuild*>(context);
+    char path[20];
+    snprintf(path, sizeof(path), "ITEMS/%s", name);
+    MyDto dto;
+    sdstorage::FileStatus status = isDir ? sdstorage::FileStatus::MISSING : sdStorage.load(path, &dto);
+    if (status == sdstorage::FileStatus::OK) {
+        IndexEntry entry(dto.getName(), name);
+        rebuild->ok = sdStorage.idxUpsert(itemIndex, &entry, rebuild->txn);
+    } else if (status == sdstorage::FileStatus::DAMAGED) {
+        sdStorage.moveToLost(path);
+    } else if (status == sdstorage::FileStatus::UNREADABLE) {
+        // A card error: an index built without this file would hide it
+        rebuild->ok = false;
+    }
+    // A REJECTED file stays where it is, out of the index, since it can't
+    // be loaded
+    return rebuild->ok;
+}
+
+Rebuild rebuild;
+rebuild.txn = sdStorage.beginTxn(itemIndex);
+if (rebuild.txn) {
+    bool rebuilt = sdStorage.idxClear(itemIndex, rebuild.txn)
+        && sdStorage.listDir("ITEMS", reindex, &rebuild) && rebuild.ok;
+    if (rebuilt) {
+        rebuilt = sdStorage.commitTxn(rebuild.txn);
+    } else {
+        sdStorage.abortTxn(rebuild.txn);
+    }
+}
+```
+
 **Saving a DTO:** Once initialized, saving a DTO to a file with `save(filename, dto)`. For example, using an untyped StreamableDTO or your custom DTO class:
 
 ```cpp

@@ -179,15 +179,14 @@ class SDStorage {
     //   isDirNamePmem - whether dirName is in PROGMEM
     //   testState     - the mock's state, in the test build
     // Returns false if the name is bad or the directory couldn't be read.
-    // Not implemented yet: always returns false.
     bool listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem = false,
                  void* testState = nullptr);
     bool listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState = nullptr);
 
     // Moves a file into a new numbered dir in the lost-and-found dir, keeping
     // its name, for an app that finds it damaged. It copies the file, then
-    // erases the original through a transaction, so a cut part way leaves
-    // two separate copies. SDStorage never calls it itself.
+    // erases the original, so a cut part way leaves two separate copies.
+    // SDStorage never calls it itself.
     // Params:
     //   filename       - the file's name
     //   isFilenamePmem - whether filename is in PROGMEM
@@ -195,7 +194,6 @@ class SDStorage {
     // Returns true if the file was copied and the original erased; false for
     // a bad name, a missing file or a directory, a full lost-and-found dir,
     // or a failed copy, which erases nothing.
-    // Not implemented yet: always returns false.
     bool moveToLost(const char* filename, bool isFilenamePmem = false, void* testState = nullptr);
     bool moveToLost(const FlashStr* filename, void* testState = nullptr);
 
@@ -284,7 +282,6 @@ class SDStorage {
     //   idx       - the index
     //   txn       - the transaction to stage it in, or nullptr for its own
     // Returns true if the empty index was written.
-    // Not implemented yet: always returns false.
     bool idxClear(Index idx, Transaction* txn = nullptr);
     bool idxClear(void* testState, Index idx, Transaction* txn = nullptr);
 
@@ -480,6 +477,19 @@ class SDStorage {
     bool toLostPath(uint16_t number, char* buffer);
     bool toWorkPath(const char* name, char* buffer);
     void noteRecovery(RecoveryResult result);
+
+    // For passing listDir()'s callback through StorageProvider::_listDir.
+    struct ListCapture {
+      SDStorage* storage;
+      const char* dirName;
+      DirEntryFunction f;
+      void* context;
+      ListCapture(SDStorage* storage, const char* dirName, DirEntryFunction f, void* context):
+          storage(storage), dirName(dirName), f(f), context(context) {};
+    };
+
+    // listDir()'s callback, which skips the work and lost-and-found dirs.
+    static bool listEntry(const char* name, bool isDir, void* capture);
 
     // fsck()'s and purge()'s directory callbacks (see StorageProvider::_listDir).
     static bool finishCommit(const char* name, bool isDir, void* capture);

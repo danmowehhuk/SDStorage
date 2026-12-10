@@ -500,6 +500,61 @@ void testSeqCheck_onCard(TestInvocation* t) {
   cardRemove("/TESTROOT/~SEQ/chk2.seq");
 }
 
+// Gathers listDir()'s names as "NAME,".
+bool gatherNames(const char* name, bool isDir, void* context) {
+  (void)isDir;
+  char* names = static_cast<char*>(context);
+  strncat(names, name, 63 - strlen(names));
+  strncat(names, ",", 63 - strlen(names));
+  return true;
+}
+
+void testListDir_onCard(TestInvocation* t) {
+  t->setName(F("listDir() reports every file in a directory on the card"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  sdStorage.mkdir(F("LISTD"));
+  StreamableDTO dto;
+  dto.put(F("abc"), F("def"));
+  t->verify(sdStorage.save(F("LISTD/A.DAT"), &dto) && sdStorage.save(F("LISTD/B.DAT"), &dto)
+      && sdStorage.save(F("LISTD/C.DAT"), &dto), F("saves failed"));
+  if (!t->passed()) return;
+  char names[64] = "";
+  t->verify(sdStorage.listDir(F("LISTD"), gatherNames, names), F("listDir failed"));
+  t->verify(strstr(names, "A.DAT,") && strstr(names, "B.DAT,") && strstr(names, "C.DAT,"),
+      F("expected A.DAT, B.DAT and C.DAT"));
+  t->verify(strlen(names) == strlen("A.DAT,B.DAT,C.DAT,"), F("expected each name once"));
+  sdStorage.erase(F("LISTD/A.DAT"));
+  sdStorage.erase(F("LISTD/B.DAT"));
+  sdStorage.erase(F("LISTD/C.DAT"));
+  cardRmdir("/TESTROOT/LISTD");
+}
+
+void testIdxClear_rebuildsDamagedIndex(TestInvocation* t) {
+  t->setName(F("idxClear() and upserts in one transaction rebuild a damaged index"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  t->verify(cardWrite("/TESTROOT/~IDX/chk3.idx", "ant=1\n#00000000\n"), F("couldn't write a damaged index"));
+  if (!t->passed()) return;
+  Index idx(F("chk3"));
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::DAMAGED, F("expected DAMAGED"));
+  Transaction* txn = sdStorage.beginTxn(idx);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  IndexEntry a(F("ant"), F("1"));
+  IndexEntry b(F("bee"), F("2"));
+  bool rebuilt = sdStorage.idxClear(idx, txn) && sdStorage.idxUpsert(idx, &a, txn)
+      && sdStorage.idxUpsert(idx, &b, txn);
+  t->verify(rebuilt, F("clear or upserts failed"));
+  t->verify(rebuilt ? sdStorage.commitTxn(txn) : sdStorage.abortTxn(txn), F("commit failed"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.idxCheck(idx) == sdstorage::FileStatus::OK, F("expected OK after the rebuild"));
+  char value[8];
+  t->verify(sdStorage.idxLookup(idx, "ant", value, sizeof(value)) && strcmp(value, "1") == 0, F("ant not found"));
+  t->verify(sdStorage.idxLookup(idx, "bee", value, sizeof(value)) && strcmp(value, "2") == 0, F("bee not found"));
+  cardRemove("/TESTROOT/~IDX/chk3.idx");
+}
+
 void testSeqCurrentNext(TestInvocation* t) {
   t->setName(F("seqCurrent()/seqNext() round-trip"));
   t->verify(beginSuccess, F("SKIPPED"));
@@ -1133,6 +1188,74 @@ void testFsck_damagedCommitFileMovesWorkDir(TestInvocation* t) {
   t->verify(cardDirEmpty(WORK_DIR), F("~WORK should exist and be empty"));
   helper.removeTree(&sdStorage, LOST_DIR);
   cardRemove(named);
+}
+
+void testMoveToLost_onCard(TestInvocation* t) {
+  t->setName(F("moveToLost() moves a damaged file into ~LOST, bytes and all"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  t->verify(cardWrite("/TESTROOT/MVL.DAT", "abc=def\n#00000000\n"), F("couldn't write MVL.DAT"));
+  if (!t->passed()) return;
+  t->verify(sdStorage.moveToLost(F("MVL.DAT")), F("moveToLost failed"));
+  t->verify(!cardExists("/TESTROOT/MVL.DAT"), F("the original is still there"));
+  char text[24];
+  t->verify(cardRead("/TESTROOT/~LOST/1/MVL.DAT", text, sizeof(text)), F("~LOST/1/MVL.DAT is missing"));
+  t->verifyEqual(text, F("abc=def\n#00000000\n"), F("~LOST/1/MVL.DAT differs from the original"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
+void testMoveToLost_largeFileIsQuick(TestInvocation* t) {
+  t->setName(F("moveToLost() copies a 1 KB file in well under a second"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  // 16 lines of 64 bytes
+  bool written = cardWriteBegin("/TESTROOT/BIG.DAT");
+  for (uint8_t i = 0; written && i < 16; i++) {
+    written = cardWriteChunk("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n");
+  }
+  t->verify(cardWriteEnd() && written, F("couldn't write BIG.DAT"));
+  if (!t->passed()) return;
+  uint32_t started = millis();
+  t->verify(sdStorage.moveToLost(F("BIG.DAT")), F("moveToLost failed"));
+  uint32_t elapsed = millis() - started;
+  t->verify(elapsed < 1000, F("moveToLost took a second or more"));
+  t->verify(!cardExists("/TESTROOT/BIG.DAT") && cardExists("/TESTROOT/~LOST/1/BIG.DAT"),
+      F("BIG.DAT should have moved into ~LOST"));
+  helper.removeTree(&sdStorage, LOST_DIR);
+}
+
+// Gathers listDir()'s names as "NAME,", moving MVDIR/W2.DAT into ~LOST when
+// it's listed.
+bool gatherAndMoveW2(const char* name, bool isDir, void* context) {
+  (void)isDir;
+  char* names = static_cast<char*>(context);
+  strncat(names, name, 63 - strlen(names));
+  strncat(names, ",", 63 - strlen(names));
+  return strcmp(name, "W2.DAT") != 0 || sdStorage.moveToLost(F("MVDIR/W2.DAT"));
+}
+
+void testListDir_moveToLostWhileListing(TestInvocation* t) {
+  t->setName(F("listDir() goes on listing after its callback moves an entry into ~LOST"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  helper.removeTree(&sdStorage, LOST_DIR);
+  helper.removeTree(&sdStorage, "/TESTROOT/MVDIR");
+  sdStorage.mkdir(F("MVDIR"));
+  StreamableDTO dto;
+  dto.put(F("abc"), F("def"));
+  t->verify(sdStorage.save(F("MVDIR/W1.DAT"), &dto) && sdStorage.save(F("MVDIR/W2.DAT"), &dto)
+      && sdStorage.save(F("MVDIR/W3.DAT"), &dto) && sdStorage.save(F("MVDIR/W4.DAT"), &dto), F("saves failed"));
+  if (!t->passed()) return;
+  char names[64] = "";
+  t->verify(sdStorage.listDir(F("MVDIR"), gatherAndMoveW2, names), F("listDir failed"));
+  t->verify(strstr(names, "W1.DAT,") && strstr(names, "W3.DAT,") && strstr(names, "W4.DAT,"),
+      F("expected W1, W3 and W4 to be listed"));
+  t->verify(cardExists("/TESTROOT/~LOST/1/W2.DAT") && !cardExists("/TESTROOT/MVDIR/W2.DAT"),
+      F("W2.DAT should have moved into ~LOST"));
+  helper.removeTree(&sdStorage, "/TESTROOT/MVDIR");
+  helper.removeTree(&sdStorage, LOST_DIR);
 }
 
 void testPurge_keepsLostDir(TestInvocation* t) {

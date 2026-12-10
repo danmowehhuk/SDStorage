@@ -139,13 +139,23 @@ class StorageProvider {
     //   testState - the mock's state, in the test build
     bool _hadReadError(Stream* file, void* testState = nullptr);
 
-    // Replaces an index file with one line.
+    // Replaces an index file with one line, or none.
     // Params:
     //   indexFilename - the index file's absolute name
-    //   line          - the line, without its newline
+    //   line          - the line, without its newline; nullptr for an empty
+    //                   index
     //   testState     - the mock's state, in the test build
     // Returns true if the index was written, false otherwise.
     bool _writeNewIndex(const char* indexFilename, const char* line, void* testState = nullptr);
+
+    // Copies a file's bytes as they are, checksum line and all.
+    // Params:
+    //   filename    - the file's absolute name
+    //   newFilename - the copy's absolute name; replaced if it exists
+    //   testState   - the mock's state, in the test build; the mock reads and
+    //                 writes text streams
+    // Returns true if every byte was read and written.
+    bool _copyFile(const char* filename, const char* newFilename, void* testState = nullptr);
 
     // Reads a whole file as text.
     // Params:
@@ -204,6 +214,9 @@ class StorageProvider {
     // line by line. A smaller window is no faster on an ATmega2560: each
     // extra probe parses a line, costing about as much as the lines it saves.
     static const uint16_t SEARCH_WINDOW = 256;
+
+    // The bytes _copyFile() reads before it writes them.
+    static const uint8_t COPY_CHUNK_SIZE = 64;
 
     template <typename IndexFile>
     bool _scanIndexFileFrom(IndexFile& file, const char* startKey,

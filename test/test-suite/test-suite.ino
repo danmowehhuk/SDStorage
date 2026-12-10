@@ -114,6 +114,8 @@ void setup() {
     testTransaction_abort,
     testIdxCheck_onCard,
     testSeqCheck_onCard,
+    testListDir_onCard,
+    testIdxClear_rebuildsDamagedIndex,
     testSeqCurrentNext,
     testSeqPeekNext_matchesNextInTxn,
     testFsckRecoversStaleTransaction,
@@ -127,6 +129,9 @@ void setup() {
     testFsck_uncleanableWorkDirMovesToLost,
     testFsck_unappliableEntryIsLost,
     testFsck_damagedCommitFileMovesWorkDir,
+    testMoveToLost_onCard,
+    testMoveToLost_largeFileIsQuick,
+    testListDir_moveToLostWhileListing,
     testPurge_keepsLostDir
   };
 

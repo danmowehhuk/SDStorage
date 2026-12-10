@@ -13,6 +13,10 @@
 #include "hal/SDStorageHal.h"
 #include "sdstorage/Strings.h"
 
+namespace {
+  const char PATH_FORMAT[] PROGMEM = "%s/%s";
+}
+
 using namespace SDStorageStrings;
 
 /*
@@ -241,12 +245,32 @@ bool SDStorage::mkdir(const FlashStr* dirName, void* testState) {
 
 bool SDStorage::listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem,
                         void* testState) {
-  (void)dirName;
-  (void)f;
-  (void)context;
-  (void)isDirNamePmem;
-  (void)testState;
-  return false;
+  char resolvedDir[FileHelper::MAX_FILENAME_LENGTH];
+  bool named = false;
+  if (f && dirName) {
+    bool isRoot = isDirNamePmem ? strcmp_P("/", dirName) == 0 : strcmp(dirName, "/") == 0;
+    named = isRoot ? strlen(_fileHelper.getRootDir()) < sizeof(resolvedDir)
+        : _fileHelper.canonicalFilename(FileHelper::Filename(dirName, isDirNamePmem), resolvedDir,
+                                        sizeof(resolvedDir));
+    if (named && isRoot) {
+      strcpy(resolvedDir, _fileHelper.getRootDir());
+    }
+  }
+  ListCapture capture(this, resolvedDir, f, context);
+  return named && _storageProvider._listDir(resolvedDir, listEntry, &capture, testState);
+}
+
+bool SDStorage::listEntry(const char* name, bool isDir, void* capture) {
+  ListCapture* c = static_cast<ListCapture*>(capture);
+  FileHelper& fileHelper = c->storage->_fileHelper;
+  bool skipped = false;
+  if (isDir) {
+    char path[FileHelper::MAX_FILENAME_LENGTH];
+    int n = snprintf_P(path, sizeof(path), PATH_FORMAT, c->dirName, name);
+    skipped = n > 0 && n < static_cast<int>(sizeof(path))
+        && (strcmp(path, fileHelper.getWorkDir()) == 0 || strcmp(path, fileHelper.getLostDir()) == 0);
+  }
+  return skipped || c->f(name, isDir, c->context);
 }
 
 bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState) {
@@ -254,10 +278,31 @@ bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* conte
 }
 
 bool SDStorage::moveToLost(const char* filename, bool isFilenamePmem, void* testState) {
-  (void)filename;
-  (void)isFilenamePmem;
-  (void)testState;
-  return false;
+  char resolvedFilename[FileHelper::MAX_FILENAME_LENGTH];
+  char name[FileHelper::MAX_FILENAME_LENGTH];
+  char lostPath[FileHelper::MAX_FILENAME_LENGTH];
+  char copyPath[FileHelper::MAX_FILENAME_LENGTH];
+  const char* lostDir = _fileHelper.getLostDir();
+  bool moved = filename
+      && _fileHelper.canonicalFilename(FileHelper::Filename(filename, isFilenamePmem), resolvedFilename,
+                                       sizeof(resolvedFilename))
+      && _storageProvider._findFile(resolvedFilename, testState) == sdstorage::FileStatus::OK
+      && !_storageProvider._isDir(resolvedFilename, testState)
+      && FileHelper::getFilenameFromFullName(resolvedFilename, name, sizeof(name));
+  uint16_t number = moved ? getLowestUnusedLostNumber(testState) : MAX_LOST_DIRS + 1;
+  moved = moved && number <= MAX_LOST_DIRS && toLostPath(number, lostPath);
+  if (moved) {
+    int n = snprintf_P(copyPath, sizeof(copyPath), PATH_FORMAT, lostPath, name);
+    moved = n > 0 && n < static_cast<int>(sizeof(copyPath));
+  }
+  // A cut before the erase leaves two separate copies, never two entries on
+  // one chain, as a rename cut short would
+  moved = moved
+      && (_storageProvider._exists(lostDir, testState) || _storageProvider._mkdir(lostDir, testState))
+      && _storageProvider._mkdir(lostPath, testState)
+      && _storageProvider._copyFile(resolvedFilename, copyPath, testState)
+      && _storageProvider._remove(resolvedFilename, testState);
+  return moved;
 }
 
 bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
@@ -281,10 +326,7 @@ bool SDStorage::idxClear(Index idx, Transaction* txn) {
 }
 
 bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
-  (void)testState;
-  (void)idx;
-  (void)txn;
-  return false;
+  return _idxManager->idxClear(testState, idx, txn);
 }
 
 sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {
@@ -303,7 +345,6 @@ bool SDStorage::mkdir_P(const char* dirName, void* testState) {
  ******/
 
 namespace {
-  const char PATH_FORMAT[] PROGMEM = "%s/%s";
   const char LOST_PATH_FORMAT[] PROGMEM = "%s/%u";
   // ".txn", ".cmt", ".tmp" and ".tm2" are all this long.
   const size_t EXTENSION_LENGTH = 4;

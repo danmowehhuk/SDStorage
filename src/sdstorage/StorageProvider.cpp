@@ -225,6 +225,8 @@ bool StorageProvider::_listDir(const char* dirName, DirEntryFunction f, void* ca
       listed = named;
       more = named && f(name, isDir, capture);
     }
+    // openNext() stops on a read error as it does at the end
+    listed = listed && dir.getError() == 0;
   }
   dir.close();
 #endif
@@ -348,8 +350,10 @@ bool StorageProvider::_writeNewIndex(const char* indexFilename, const char* line
   dest = &file;
 #endif
   ChecksumWriter writer(dest);
-  StreamableManager::DestinationStream out(&writer);
-  out.println(line);
+  if (line) {
+    StreamableManager::DestinationStream out(&writer);
+    out.println(line);
+  }
   bool written = writer.finish();
 #if (!defined(__SDSTORAGE_TEST))
   bool closed = file.close();
@@ -439,6 +443,62 @@ bool StorageProvider::_readText(const char* filename, char* buffer, size_t buffe
   file.close();
 #endif
   return complete;
+}
+
+bool StorageProvider::_copyFile(const char* filename, const char* newFilename, void* testState) {
+  (void)testState;  // used by the test build's mock
+  Stream* src = nullptr;
+  Stream* dest = nullptr;
+#if defined(__SDSTORAGE_TEST)
+  src = _sd.readTextFileStream(filename, testState);
+  dest = src ? _sd.writeTextFileStream(newFilename, testState) : nullptr;
+#elif defined(NO_ARDUINO)
+  File file;
+  File copy;
+  if (file.open(filename, FA_READ) && !file.isDirectory()) {
+    src = &file;
+  }
+  if (src && copy.open(newFilename, FA_CREATE_ALWAYS | FA_WRITE)) {
+    dest = &copy;
+  }
+#else
+  File file = _sd.open(filename, O_RDONLY);
+  File copy;
+  if (file && !file.isDir()) {
+    src = &file;
+  }
+  if (src) {
+    copy = _sd.open(newFilename, O_WRONLY | O_CREAT | O_TRUNC);
+  }
+  if (copy) {
+    dest = &copy;
+  }
+#endif
+  bool copied = src && dest;
+  // A chunk at a time: FatFs's one sector buffer (FF_FS_TINY) and SdFat's
+  // cache swap between the two files each time they alternate
+  uint8_t chunk[COPY_CHUNK_SIZE];
+  bool more = copied;
+  while (more) {
+    uint8_t length = 0;
+    int c = 0;
+    while (length < COPY_CHUNK_SIZE && (c = src->read()) >= 0) {
+      chunk[length++] = static_cast<uint8_t>(c);
+    }
+    for (uint8_t i = 0; copied && i < length; i++) {
+      copied = dest->write(chunk[i]) == 1;
+    }
+    more = copied && c >= 0;
+  }
+  copied = copied && !_hadReadError(src, testState);
+#if defined(__SDSTORAGE_TEST)
+  delete static_cast<StringStream*>(src);
+#else
+  file.close();
+  bool closed = copy.close();
+  copied = copied && closed;
+#endif
+  return copied;
 }
 
 bool StorageProvider::_writeText(const char* filename, const char* text, void* testState) {

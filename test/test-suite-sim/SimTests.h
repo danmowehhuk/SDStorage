@@ -2638,6 +2638,175 @@ void testSeqCurrent_cardErrorFindingFileFails(TestInvocation* t) {
   t->verify(!errThrown, F("errFunction shouldn't have been called"));
 }
 
+// Records what listDir() reports, as "NAME," for a file and "NAME/," for a
+// directory, stopping after stopAfter entries.
+struct ListedNames {
+  char names[64] = "";
+  uint8_t count = 0;
+  uint8_t stopAfter = 255;
+};
+
+bool recordListed(const char* name, bool isDir, void* context) {
+  ListedNames* listed = static_cast<ListedNames*>(context);
+  strncat(listed->names, name, sizeof(listed->names) - strlen(listed->names) - 1);
+  strncat(listed->names, isDir ? "/," : ",", sizeof(listed->names) - strlen(listed->names) - 1);
+  listed->count++;
+  return listed->count < listed->stopAfter;
+}
+
+void testListDir_reportsEntries(TestInvocation* t) {
+  t->setName(F("listDir() reports each entry, and whether it's a directory"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\nSUB/\n");
+  ListedNames listed;
+  t->verify(sdStorage->listDir(F("MYDIR"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,SUB/,"));
+}
+
+void testListDir_skipsWorkAndLostDirs(TestInvocation* t) {
+  t->setName(F("listDir() of the root skips the work and lost-and-found dirs"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("~WORK/\n~LOST/\nA.DAT\n");
+  ListedNames listed;
+  t->verify(sdStorage->listDir(F("/"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,"));
+}
+
+void testListDir_stopsWhenCallbackReturnsFalse(TestInvocation* t) {
+  t->setName(F("listDir() stops when its callback returns false"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\nB.DAT\n");
+  ListedNames listed;
+  listed.stopAfter = 1;
+  t->verify(sdStorage->listDir(F("MYDIR"), recordListed, &listed, &ts), F("listDir failed"));
+  t->verifyEqual(listed.names, F("A.DAT,"));
+}
+
+void testListDir_badNameFails(TestInvocation* t) {
+  t->setName(F("listDir() of a name that isn't a valid 8.3 name fails"));
+  MockSdFat::TestState ts;
+  ts.onListDirNames = strdup("A.DAT\n");
+  ListedNames listed;
+  t->verify(!sdStorage->listDir(F("muchtoolongname"), recordListed, &listed, &ts), F("listDir should fail"));
+  t->verify(listed.count == 0, F("nothing should have been listed"));
+}
+
+void testIdxClear_writesEmptyIndex(TestInvocation* t) {
+  t->setName(F("idxClear() writes an index holding only its checksum line"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_ignoresDamagedIndex(TestInvocation* t) {
+  t->setName(F("idxClear() replaces a damaged index without reading it"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[2] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  ts.onReadIdxData = helper.withTrailer(F("ear=6\nfan=1\n"));
+  ts.onReadIdxData[1] = 'X';
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(ts.idxBytesRead == 0 && ts.readIdxFilenameCaptor == nullptr, F("the old index shouldn't be read"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_missingIndex(TestInvocation* t) {
+  t->setName(F("idxClear() of an index that doesn't exist yet writes an empty one"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false; // myIndex.idx doesn't exist
+  ts.onExistsReturn[1] = true;  // its dir exists
+  ts.onIsDirectoryReturn = true;
+  ts.onExistsReturn[2] = false; // myIndex's tmp file doesn't exist yet
+  ts.onExistsReturn[3] = false; // getReadSource: tmp still doesn't exist
+  ts.onRenameReturn = true;
+  ts.onRemoveReturn = true;
+  t->verify(sdStorage->idxClear(&ts, Index(F("myIndex"))), F("idxClear failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("")), F("expected an empty index"));
+}
+
+void testIdxClear_thenUpsertInSameTxn(TestInvocation* t) {
+  t->setName(F("idxClear() then idxUpsert() in one transaction writes just the new line"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true; // myIndex.idx exists for txn
+  ts.onExistsReturn[1] = false; // myIndex's tmp file doesn't exist yet
+  Index myIdx(F("myIndex"));
+  Transaction* txn = sdStorage->beginTxn(&ts, myIdx);
+  t->verify(txn, F("beginTxn failed"));
+  if (!t->passed()) return;
+  ts.onExistsReturn[2] = false; // idxClear's getReadSource: no tmp yet
+  t->verify(sdStorage->idxClear(&ts, myIdx, txn), F("idxClear failed"));
+  ts.onExistsReturn[3] = true; // upsert's getReadSource: the cleared tmp file
+  ts.onExistsReturn[4] = true; // upsert: the read source exists
+  ts.onRenameReturn = true;    // scratch file swapped into place
+  ts.onReadIdxData = strdup(ts.writeIdxDataCaptor.get());
+  ts.writeIdxDataCaptor.reset();
+  IndexEntry entry(F("gum"), F("2"));
+  t->verify(sdStorage->idxUpsert(&ts, myIdx, &entry, txn), F("upsert failed"));
+  t->verify(helper.hasValidTrailer(ts.writeIdxDataCaptor.get(), F("gum=2\n")), F("expected just gum=2"));
+  ts.onRemoveReturn = true;
+  sdStorage->abortTxn(txn, &ts);
+}
+
+void testMoveToLost_copiesThenErases(TestInvocation* t) {
+  t->setName(F("moveToLost() copies a file into a new ~LOST dir as it is, then erases it"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;  // A.DAT exists
+  ts.onExistsReturn[1] = false; // ~LOST/1 doesn't
+  ts.onExistsReturn[2] = true;  // ~LOST does
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  ts.onReadTextData[1] = 'X';
+  t->verify(sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost failed"));
+  t->verifyEqual(ts.mkdirCaptor, F("/TESTROOT/~LOST/1"));
+  t->verifyEqual(ts.writeTextFilenameCaptor, F("/TESTROOT/~LOST/1/A.DAT"));
+  t->verifyEqual(ts.writeTextDataCaptor.get(), ts.onReadTextData);
+  t->verifyEqual(ts.removeCaptor, F("/TESTROOT/A.DAT"));
+}
+
+void testMoveToLost_copyFailsErasesNothing(TestInvocation* t) {
+  t->setName(F("moveToLost() erases nothing when the copy fails"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = true;  // A.DAT exists
+  ts.onExistsReturn[1] = false; // ~LOST/1 doesn't
+  ts.onExistsReturn[2] = true;  // ~LOST does
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  ts.onWriteTextFails = true;
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been erased"));
+}
+
+void testMoveToLost_missingFile(TestInvocation* t) {
+  t->setName(F("moveToLost() of a missing file fails and writes nothing"));
+  MockSdFat::TestState ts;
+  ts.onExistsReturn[0] = false;
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.writeTextFilenameCaptor == nullptr && ts.mkdirCaptor == nullptr, F("nothing should have been written"));
+}
+
+void testMoveToLost_lostFullLeavesOriginal(TestInvocation* t) {
+  t->setName(F("moveToLost() with every ~LOST dir taken fails, leaving the file"));
+  MockSdFat::TestState ts;
+  ts.onExistsAlways = true;
+  ts.onExistsAlwaysReturn = true; // A.DAT, and ~LOST/1 to ~LOST/999
+  ts.onIsDirectoryReturn = false;
+  ts.onRemoveReturn = true;
+  ts.onReadTextData = helper.withTrailer(F("foo=bar\n"));
+  t->verify(!sdStorage->moveToLost("A.DAT", false, &ts), F("moveToLost should fail"));
+  t->verify(ts.mkdirCaptor == nullptr && ts.writeTextFilenameCaptor == nullptr, F("nothing should have been written"));
+  t->verify(ts.removeCallCount == 0, F("nothing should have been erased"));
+}
+
 void testFsck_damagedCommitFileIsntApplied(TestInvocation* t) {
   t->setName(F("fsck() applies nothing from a commit file whose checksum doesn't match"));
   MockSdFat::TestState ts;
