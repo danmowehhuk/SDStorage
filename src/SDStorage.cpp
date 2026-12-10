@@ -234,6 +234,54 @@ bool SDStorage::mkdir(const FlashStr* dirName, void* testState) {
   return mkdir(reinterpret_cast<const char*>(dirName), true, testState);
 }
 
+bool SDStorage::listDir(const char* dirName, DirEntryFunction f, void* context, bool isDirNamePmem,
+                        void* testState) {
+  (void)dirName;
+  (void)f;
+  (void)context;
+  (void)isDirNamePmem;
+  (void)testState;
+  return false;
+}
+
+bool SDStorage::listDir(const FlashStr* dirName, DirEntryFunction f, void* context, void* testState) {
+  return listDir(reinterpret_cast<const char*>(dirName), f, context, true, testState);
+}
+
+bool SDStorage::moveToLost(const char* filename, bool isFilenamePmem, void* testState) {
+  (void)filename;
+  (void)isFilenamePmem;
+  (void)testState;
+  return false;
+}
+
+bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
+  return moveToLost(reinterpret_cast<const char*>(filename), true, testState);
+}
+
+sdstorage::FileStatus SDStorage::idxCheck(Index idx, void* testState) {
+  (void)idx;
+  (void)testState;
+  return sdstorage::FileStatus::UNREADABLE;
+}
+
+bool SDStorage::idxClear(Index idx, Transaction* txn) {
+  return idxClear(nullptr, idx, txn);
+}
+
+bool SDStorage::idxClear(void* testState, Index idx, Transaction* txn) {
+  (void)testState;
+  (void)idx;
+  (void)txn;
+  return false;
+}
+
+sdstorage::FileStatus SDStorage::seqCheck(Sequence seq, void* testState) {
+  (void)seq;
+  (void)testState;
+  return sdstorage::FileStatus::UNREADABLE;
+}
+
 bool SDStorage::mkdir_P(const char* dirName, void* testState) {
   return mkdir(dirName, true, testState);
 }

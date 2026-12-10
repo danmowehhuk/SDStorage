@@ -2,7 +2,6 @@
 #include "../hal/SDStorageHal.h"
 
 bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
-  bool renamed = false;
   bool applied = false;
   do {
     char oldName[FileHelper::MAX_FILENAME_LENGTH];
@@ -11,7 +10,6 @@ bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
     char newName[FileHelper::MAX_FILENAME_LENGTH];
     if (!txn->getFilename(newName, FileHelper::MAX_FILENAME_LENGTH)) break;
     if (!_storageProvider->_rename(oldName, newName, testState)) break;
-    renamed = true;
     applied = applyChanges(txn, false, testState);
   } while (false);
 
@@ -23,8 +21,7 @@ bool TransactionManager::commitTxn(Transaction* txn, void* testState) {
      * begin() finishes a commit that started, or rolls back one that didn't.
      */
 #if defined(DEBUG)
-    SDStorageHal::print(F("ERROR: TransactionManager::commitTxn"));
-    SDStorageHal::println(renamed ? F(" - left for fsck to finish") : F(" - left for fsck to roll back"));
+    SDStorageHal::println(F("ERROR: TransactionManager::commitTxn - left for fsck"));
 #endif
     // The commit file may yet be applied over a later save of the same files
     _commitUnfinished = true;
