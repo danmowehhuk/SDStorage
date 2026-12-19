@@ -9,6 +9,7 @@
 #elif defined(NO_ARDUINO)
   #include "../hal/File.h"
   #include <BareMetalHAL.h>
+  #include "avr/fatfs/diskio.h"
   #include "avr/fatfs/ff.h"
   #include "avr/fatfs/ffext.h"
   #include "avr/fatfs/sdcard.h"
@@ -122,6 +123,15 @@ class StorageProvider {
     // allocated, for an entry that shares its chain with another. SdFat can't,
     // so it always returns false there.
     bool _removeEntryOnly(const char* filename, void* testState = nullptr);
+
+    static const uint8_t CID_SIZE = 16;
+
+    // Reads the card's CID register.
+    // Params:
+    //   cid       - gets the register's CID_SIZE bytes; left as it was on failure
+    //   testState - the mock's state, in the test build
+    // Returns true if cid was filled; false before begin() or on a card error.
+    bool _readCardCid(uint8_t* cid, void* testState = nullptr);
 
     // Reads a whole file through its checksum line, without parsing it.
     // Params:

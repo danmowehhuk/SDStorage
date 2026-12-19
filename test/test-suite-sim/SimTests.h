@@ -2958,4 +2958,37 @@ void testChecksum_elevenByteFileThatIsntATrailer(TestInvocation* t) {
   t->verifyEqual(buffer, F(""));
 }
 
+// A CID as a card sends it: maker 0x03, "SDSC1", the rest made up.
+const uint8_t TEST_CID[SDStorage::CID_SIZE] = { 0x03, 'S', 'D', 'S', 'C', '1', '2', '8', 0x80,
+                                                0x12, 0x34, 0x56, 0x78, 0x01, 0x4A, 0x9F };
+
+void testReadCardCid(TestInvocation* t) {
+  t->setName(F("readCardCid() copies the card's CID"));
+  MockSdFat::TestState ts;
+  ts.onReadCid = TEST_CID;
+  uint8_t cid[SDStorage::CID_SIZE] = {};
+  t->verify(sdStorage->readCardCid(cid, &ts), F("readCardCid failed"));
+  t->verify(memcmp(cid, TEST_CID, SDStorage::CID_SIZE) == 0, F("Wrong CID"));
+}
+
+void testReadCardCid_fails(TestInvocation* t) {
+  t->setName(F("readCardCid() leaves the buffer on a card error"));
+  MockSdFat::TestState ts;
+  uint8_t cid[SDStorage::CID_SIZE];
+  memset(cid, 0xAA, sizeof(cid));
+  t->verify(!sdStorage->readCardCid(cid, &ts), F("readCardCid should fail"));
+  bool unchanged = true;
+  for (uint8_t i = 0; i < SDStorage::CID_SIZE; i++) {
+    unchanged = unchanged && cid[i] == 0xAA;
+  }
+  t->verify(unchanged, F("The buffer changed"));
+}
+
+void testReadCardCid_nullBuffer(TestInvocation* t) {
+  t->setName(F("readCardCid() refuses a null buffer"));
+  MockSdFat::TestState ts;
+  ts.onReadCid = TEST_CID;
+  t->verify(!sdStorage->readCardCid(nullptr, &ts), F("readCardCid should fail"));
+}
+
 #endif

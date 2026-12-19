@@ -1274,4 +1274,39 @@ void testPurge_keepsLostDir(TestInvocation* t) {
   helper.removeTree(&sdStorage, LOST_DIR);
 }
 
+// Whether a CID's last byte holds the CRC7 of the 15 before it, shifted
+// left with the end bit set, as the card writes it.
+bool cidCrc7Matches(const uint8_t* cid) {
+  uint8_t crc = 0;
+  for (uint8_t i = 0; i < SDStorage::CID_SIZE - 1; i++) {
+    uint8_t b = cid[i];
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      crc <<= 1;
+      if ((b ^ crc) & 0x80) {
+        crc ^= 0x09;  // x^7 + x^3 + 1
+      }
+      b <<= 1;
+    }
+  }
+  return cid[SDStorage::CID_SIZE - 1] == (uint8_t)((crc << 1) | 1);
+}
+
+void testReadCardCid_sameTwice(TestInvocation* t) {
+  t->setName(F("readCardCid() reads the same valid CID twice"));
+  t->verify(beginSuccess, F("SKIPPED"));
+  if (!t->passed()) return;
+  uint8_t first[SDStorage::CID_SIZE] = {};
+  uint8_t second[SDStorage::CID_SIZE] = {};
+  t->verify(sdStorage.readCardCid(first), F("The first read failed"));
+  t->verify(sdStorage.readCardCid(second), F("The second read failed"));
+  t->verify(memcmp(first, second, SDStorage::CID_SIZE) == 0, F("The reads differ"));
+  t->verify(cidCrc7Matches(first), F("The CID's CRC7 doesn't match"));
+  // All 0xFF, what an undriven MISO line reads, has a matching CRC7.
+  bool allFF = true;
+  for (uint8_t i = 0; i < SDStorage::CID_SIZE; i++) {
+    allFF = allFF && first[i] == 0xFF;
+  }
+  t->verify(!allFF, F("The CID is all 0xFF"));
+}
+
 #endif

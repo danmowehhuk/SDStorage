@@ -194,7 +194,10 @@ void setup() {
     testIdxRemove_rejectsDamagedIndex,
     testIdxRename_rejectsDamagedIndex,
     testSave_failedWriteAborts,
-    testChecksum_elevenByteFileThatIsntATrailer
+    testChecksum_elevenByteFileThatIsntATrailer,
+    testReadCardCid,
+    testReadCardCid_fails,
+    testReadCardCid_nullBuffer
   };
 
   runTestSuiteShowMem(tests, before, after);
