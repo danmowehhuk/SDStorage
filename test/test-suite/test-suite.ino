@@ -132,7 +132,8 @@ void setup() {
     testMoveToLost_onCard,
     testMoveToLost_largeFileIsQuick,
     testListDir_moveToLostWhileListing,
-    testPurge_keepsLostDir
+    testPurge_keepsLostDir,
+    testReadCardCid_sameTwice
   };
 
   runTestSuiteShowMem(tests, before, nullptr);

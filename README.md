@@ -173,6 +173,8 @@ if (!sdStorage.begin() || !sdStorage.purge()) {
 }
 ```
 
+**The card's identity:** `readCardCid(cid)` fills `cid`, `SDStorage::CID_SIZE` (16) bytes, with the card's CID register: a manufacturer id, a product name and revision, a serial number and a date, written once by the card's maker, manufacturer id first. The maker means it to be unique to the card, and formatting doesn't change it. It returns `false`, leaving `cid` as it was, for `nullptr`, before `begin()`, or on a card error.
+
 For more details on basic save/load usage, see the [`basic` example](/examples/basic/basic.ino).
 
 ## Using Indexes
