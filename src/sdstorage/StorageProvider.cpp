@@ -275,19 +275,25 @@ bool StorageProvider::_removeEntryOnly(const char* filename, void* testState) {
 
 bool StorageProvider::_readCardCid(uint8_t* cid, void* testState) {
   (void)testState;  // used by the test build's mock
+  // Read into a copy: a failed read can still write into its buffer (the
+  // bare-metal driver checks the CRC after reading the bytes), and cid must
+  // keep what it held.
+  uint8_t copy[CID_SIZE];
+  bool filled = false;
 #if defined(__SDSTORAGE_TEST)
-  return _sd.readCID(cid, testState);
+  filled = _sd.readCID(copy, testState);
 #elif defined(NO_ARDUINO)
-  return disk_ioctl(0, MMC_GET_CID, cid) == RES_OK;
+  filled = disk_ioctl(0, MMC_GET_CID, copy) == RES_OK;
 #else
   static_assert(sizeof(cid_t) == CID_SIZE, "SdFat's cid_t isn't the 16-byte CID");
-  cid_t read;
-  bool filled = _sd.card() && _sd.card()->readCID(&read);
+  cid_t sdFatCid;
+  filled = _sd.card() && _sd.card()->readCID(&sdFatCid);
+  memcpy(copy, &sdFatCid, CID_SIZE);
+#endif
   if (filled) {
-    memcpy(cid, &read, sizeof(read));
+    memcpy(cid, copy, CID_SIZE);
   }
   return filled;
-#endif
 }
 
 sdstorage::FileStatus StorageProvider::_loadFromStream(const char* filename, StreamableDTO* dto, void* testState) {

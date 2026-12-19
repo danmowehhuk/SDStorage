@@ -259,6 +259,10 @@ class MockSdFat {
       bool filled = ts->onReadCid != nullptr;
       if (filled) {
         memcpy(cid, ts->onReadCid, CID_SIZE);
+      } else {
+        // A failed read can still write into cid, as a driver that checks
+        // the CRC after reading the bytes does.
+        memset(cid, 0, CID_SIZE);
       }
       return filled;
     };
