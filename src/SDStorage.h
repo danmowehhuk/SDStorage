@@ -197,6 +197,19 @@ class SDStorage {
     bool moveToLost(const char* filename, bool isFilenamePmem = false, void* testState = nullptr);
     bool moveToLost(const FlashStr* filename, void* testState = nullptr);
 
+    static const uint8_t CID_SIZE = StorageProvider::CID_SIZE;
+
+    // Reads the card's CID register, which the card's maker writes once: a
+    // manufacturer id, a product name and revision, a serial number and a
+    // date. Two cards' CIDs differ, and formatting doesn't change it.
+    // Params:
+    //   cid       - gets the CID_SIZE bytes, in the card's order (the
+    //               manufacturer id first); left as it was on failure
+    //   testState - the mock's state, in the test build
+    // Returns true if cid was filled; false for nullptr, before begin(), or on
+    // a card error.
+    bool readCardCid(uint8_t cid[CID_SIZE], void* testState = nullptr);
+
     /*
      * INDEX OPERATIONS
      * 

@@ -309,6 +309,10 @@ bool SDStorage::moveToLost(const FlashStr* filename, void* testState) {
   return moveToLost(reinterpret_cast<const char*>(filename), true, testState);
 }
 
+bool SDStorage::readCardCid(uint8_t cid[CID_SIZE], void* testState) {
+  return cid && _storageProvider._readCardCid(cid, testState);
+}
+
 sdstorage::FileStatus SDStorage::idxCheck(Index idx, void* testState) {
   char idxFilename[FileHelper::MAX_FILENAME_LENGTH];
   sdstorage::FileStatus status = sdstorage::FileStatus::UNREADABLE;

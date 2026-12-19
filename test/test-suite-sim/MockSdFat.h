@@ -73,6 +73,10 @@ class MockSdFat {
     MockSdFat(const MockSdFat&) = delete;
     MockSdFat& operator=(const MockSdFat&) = delete;
 
+    // The CID register's size, as StorageProvider::CID_SIZE, which this
+    // header comes before.
+    static const uint8_t CID_SIZE = 16;
+
     struct TestState {
       uint8_t existsCallCount = 0;
       bool onExistsReturn[8] = { false };
@@ -100,6 +104,9 @@ class MockSdFat {
       // '/'; nullptr is an empty directory.
       char* onListDirNames = nullptr;
       bool onRemoveTreeReturn = false;
+      // The CID_SIZE bytes readCID() reports; nullptr fails, as a card
+      // error does.
+      const uint8_t* onReadCid = nullptr;
       uint8_t removeTreeCallCount = 0;
       bool onRenameReturn = false;
       uint8_t mkdirCallCount = 0;
@@ -245,6 +252,15 @@ class MockSdFat {
       if (ts->removeEntryOnlyCaptor) free(ts->removeEntryOnlyCaptor);
       ts->removeEntryOnlyCaptor = strdup(filename);
       return ts->onRemoveEntryOnlyReturn;
+    };
+
+    bool readCID(uint8_t* cid, void* testState) {
+      TestState* ts = static_cast<TestState*>(testState);
+      bool filled = ts->onReadCid != nullptr;
+      if (filled) {
+        memcpy(cid, ts->onReadCid, CID_SIZE);
+      }
+      return filled;
     };
 
     bool listDir(const char* dirName, bool (*f)(const char*, bool, void*), void* capture,
